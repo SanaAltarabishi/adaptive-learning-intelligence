@@ -1,0 +1,109 @@
+import math
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from typing import Sequence
+
+BANNED_OPTION_PATTERNS = [
+    "all of the above", "none of the above", "both a and b", "all of these",
+    "كل ما سبق", "جميع ما سبق", "لا شيء مما سبق", "جميع الاجابات", "كل الاجابات",
+]
+
+
+def normalize_for_match(text: str) -> str:
+    """Casefold, strip diacritics and punctuation; used for quote grounding and dedup keys."""
+    t = unicodedata.normalize("NFKC", text).casefold()
+    t = "".join(ch for ch in unicodedata.normalize("NFD", t) if unicodedata.category(ch) != "Mn")
+    t = re.sub(r"[\W_]+", " ", t)
+    return " ".join(t.split())
+
+
+def quote_in_source(quote: str, source: str, min_chars: int = 20) -> bool:
+    """Deterministic grounding: the evidence quote must appear verbatim in the source."""
+    nq = normalize_for_match(quote)
+    return len(nq) >= min_chars and nq in normalize_for_match(source)
+
+
+def cosine(a: Sequence[float], b: Sequence[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    return dot / (na * nb) if na and nb else 0.0
+
+
+def max_pairwise_similarity(vectors: Sequence[Sequence[float]]) -> float:
+    best = 0.0
+    for i in range(len(vectors)):
+        for j in range(i + 1, len(vectors)):
+            best = max(best, cosine(vectors[i], vectors[j]))
+    return best
+
+
+def is_duplicate(vec: Sequence[float], existing: Sequence[Sequence[float]], max_sim: float) -> bool:
+    return any(cosine(vec, e) >= max_sim for e in existing)
+
+
+def check_shape(stem: str, options: Sequence[str], correct_index: int) -> list[str]:
+    reasons: list[str] = []
+    if not 0 <= correct_index < len(options):
+        return ["correct_index_out_of_range"]
+    norm = [normalize_for_match(o) for o in options]
+    if len(set(norm)) != len(norm) or any(not n for n in norm):
+        reasons.append("duplicate_or_empty_options")
+    if len(stem) > 600 or any(len(o) > 300 for o in options):
+        reasons.append("too_long")
+    for n in norm:
+        if any(normalize_for_match(p) in n for p in BANNED_OPTION_PATTERNS):
+            reasons.append("banned_option_phrase")
+            break
+    correct = norm[correct_index]
+    if correct and len(correct) >= 12 and correct in normalize_for_match(stem):
+        reasons.append("answer_leaked_in_stem")
+    return reasons
+
+
+@dataclass
+class Verdict:
+    ok: bool
+    reasons: list[str] = field(default_factory=list)
+    checks: dict[str, bool] = field(default_factory=dict)
+    scores: dict[str, float] = field(default_factory=dict)
+
+
+def evaluate_candidate(
+    *, stem: str, options: Sequence[str], correct_index: int, evidence_quote: str,
+    source_text: str, solver_index: int | None, stem_vec: Sequence[float],
+    option_vecs: Sequence[Sequence[float]], existing_stem_vecs: Sequence[Sequence[float]],
+    quote_min_chars: int, dup_similarity: float, option_max_similarity: float,
+) -> Verdict:
+    """Automatic publication gate. Every check must pass; nothing here calls an LLM."""
+    shape = check_shape(stem, options, correct_index)
+    grounded = quote_in_source(evidence_quote, source_text, quote_min_chars)
+    solved = solver_index is not None and solver_index == correct_index
+    max_duplicate_similarity = max(
+        (cosine(stem_vec, existing_vec) for existing_vec in existing_stem_vecs),
+        default=0.0,
+    )
+    max_option_similarity = max(
+        (
+            cosine(option_vecs[i], option_vecs[j])
+            for i in range(len(option_vecs))
+            for j in range(i + 1, len(option_vecs))
+        ),
+        default=0.0,
+    )
+    distinct = max_pairwise_similarity(option_vecs) < option_max_similarity
+    unique = not is_duplicate(stem_vec, existing_stem_vecs, dup_similarity)
+    checks = {"shape": not shape, "grounded": grounded, "solver_agrees": solved,
+              "options_distinct": distinct, "not_duplicate": unique}
+    reasons = list(shape)
+    reasons += [name for name, ok in checks.items() if not ok and name != "shape"]
+    return Verdict(
+        all(checks.values()),
+        reasons,
+        checks,
+        {
+            "max_duplicate_similarity": max_duplicate_similarity,
+            "max_option_similarity": max_option_similarity,
+        },
+    )

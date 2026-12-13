@@ -1,0 +1,35 @@
+[
+    {
+        "course_id": "3b641609-57d5-45cc-a62a-b10b532d09a5",
+        "question": "What is a variable in Python, and how do you create one?",
+        "relevant_chunk_ids": [
+            "10b0fba1-c096-4873-a305-fa73247d581d"
+        ]
+    },
+    {
+        "course_id": "3b641609-57d5-45cc-a62a-b10b532d09a5",
+        "question": "How does a for loop differ from a while loop in Python?",
+        "relevant_chunk_ids": [
+            "ffca7d8c-49fe-4ffe-8235-1d72ead5659e"
+        ]
+    },
+    {
+        "course_id": "3b641609-57d5-45cc-a62a-b10b532d09a5",
+        "question": "What is a Python function, and what are parameters and return values?",
+        "relevant_chunk_ids": [
+            "c79eb9a0-629f-43fc-91d3-3e0d81bf9dd5"
+        ]
+    },
+    {
+        "course_id": "3b641609-57d5-45cc-a62a-b10b532d09a5",
+        "question": "If I want to repeat an action while a condition remains true, which Python construct should I use?",
+        "relevant_chunk_ids": [
+            "ffca7d8c-49fe-4ffe-8235-1d72ead5659e"
+        ]
+    },
+    {
+        "course_id": "3b641609-57d5-45cc-a62a-b10b532d09a5",
+        "question": "How do Python decorators work?",
+        "relevant_chunk_ids": []
+    }
+]
