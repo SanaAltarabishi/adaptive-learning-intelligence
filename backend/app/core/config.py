@@ -1,0 +1,91 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ENV_FILE, extra="ignore")
+
+    app_env: str = "development"
+    log_level: str = "INFO"
+    cors_origins: str = "http://localhost:3000"
+    max_upload_mb: int = 25
+
+    database_url: str = ""
+    supabase_url: str = ""
+    supabase_jwt_secret: str = ""
+
+    llm_provider: str = "ollama"
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "qwen2.5:7b"
+    llm_timeout_seconds: float = 180.0
+    # Optional stronger model/endpoint for offline content generation (worker only)
+    generation_ollama_model: str = ""
+    generation_ollama_base_url: str = ""
+
+    embedding_model: str = "intfloat/multilingual-e5-small"
+    embedding_dim: int = 384
+    rerank_enabled: bool = False
+    rerank_model: str = "BAAI/bge-reranker-v2-m3"
+
+    chunk_max_chars: int = 1200
+    chunk_overlap_chars: int = 150
+    chunk_quality_size_weight: float = 0.25
+    chunk_quality_cohesion_weight: float = 0.25
+    chunk_quality_block_integrity_weight: float = 0.30
+    chunk_quality_fragmentation_weight: float = 0.20
+    retrieval_candidates: int = 30
+    retrieval_top_k: int = 6
+    context_max_chars: int = 6000
+    rag_ingestion_debug: bool = False
+
+    # learning / stages
+    mastery_threshold: float = 0.95
+    bkt_p_init: float = 0.2
+    bkt_p_learn: float = 0.15
+    bkt_p_slip: float = 0.1
+    bkt_p_guess: float = 0.2
+    quiz_min_attempts: int = 3
+    quiz_max_attempts: int = 10
+    min_questions_per_stage: int = 4
+
+    # automatic content pipeline
+    max_concepts_per_course: int = 30
+    target_questions_per_concept: int = 8
+    max_questions_per_fact: int = 1
+    max_generation_attempts_per_concept: int = 24
+    round_attempts: int = 6
+    consecutive_failure_cap: int = 4
+    exhaustion_streak: int = 4
+    concept_time_budget_seconds: int = 600
+    course_time_budget_seconds: int = 0
+    question_dup_similarity: float = 0.92
+    option_max_similarity: float = 0.97
+    quote_min_chars: int = 20
+    link_min_similarity: float = 0.0
+    report_quarantine_threshold: int = 3
+
+    # lazy (stage-by-stage) generation
+    lazy_generation: bool = True
+    stage_target_questions: int = 6
+    stage_max_attempts: int = 12
+    stage_time_budget_seconds: int = 240
+    stage_prefetch: bool = True
+    stage_prefetch_limit: int = 2
+    # agent
+    agent_max_steps: int = 4
+    agent_tool_max_chars: int = 3000
+    agent_history_turns: int = 6
+
+    # worker
+    worker_poll_seconds: float = 3.0
+    job_max_attempts: int = 3
+    job_stale_minutes: int = 30
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

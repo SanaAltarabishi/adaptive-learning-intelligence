@@ -1,0 +1,14 @@
+venv/
+.venv/
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+data/raw_documents/*
+data/processed/*
+!data/raw_documents/.gitkeep
+!data/processed/.gitkeep
+mobile/.dart_tool/
+mobile/build/
