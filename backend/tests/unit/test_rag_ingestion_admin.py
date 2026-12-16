@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from starlette.datastructures import UploadFile
 
-from app.api.v1 import admin
+from app.api.v1 import courses as admin
 from app.core.errors import NotFoundError
 
 
@@ -35,6 +35,24 @@ class _ContentRepo:
     def set_course_status(self, course_id, status, summary):
         self.status_changes.append((course_id, status, summary))
 
+    def count_processing(self, owner_id):
+        return 0
+
+
+class _Access:
+    def __init__(self, owns=True):
+        self.owns = owns
+
+    def course(self, user_id, course_id):
+        if not self.owns:
+            raise NotFoundError("Course not found")
+        return course_id
+
+
+class _Store:
+    def count_documents(self, course_id):
+        return 0
+
 
 class _JobsRepo:
     def __init__(self):
@@ -54,15 +72,18 @@ def test_upload_passes_original_filename_as_source_uri(monkeypatch):
     content = _ContentRepo()
     jobs = _JobsRepo()
     monkeypatch.setattr(
-        admin, "get_settings", lambda: SimpleNamespace(max_upload_mb=1)
+        admin, "get_settings", lambda: SimpleNamespace(max_upload_mb=1, max_documents_per_course=30,
+                                  max_processing_courses_per_user=2)
     )
 
     response = asyncio.run(
         admin.upload_document(
             course_id="course-id",
             file=_upload_file(),
-            _=object(),
+            user=SimpleNamespace(id="user-id"),
+            access=_Access(),
             pipeline=pipeline,
+            store=_Store(),
             content=content,
             jobs=jobs,
         )
@@ -82,7 +103,8 @@ def test_upload_rejects_unknown_course_before_ingestion(monkeypatch):
     pipeline = _Pipeline()
     content = _ContentRepo(exists=False)
     monkeypatch.setattr(
-        admin, "get_settings", lambda: SimpleNamespace(max_upload_mb=1)
+        admin, "get_settings", lambda: SimpleNamespace(max_upload_mb=1, max_documents_per_course=30,
+                                  max_processing_courses_per_user=2)
     )
 
     with pytest.raises(NotFoundError, match="Course not found"):
@@ -90,11 +112,15 @@ def test_upload_rejects_unknown_course_before_ingestion(monkeypatch):
             admin.upload_document(
                 course_id="missing",
                 file=_upload_file(),
-                _=object(),
+                user=SimpleNamespace(id="user-id"),
+                access=_Access(owns=False),
                 pipeline=pipeline,
+                store=_Store(),
                 content=content,
                 jobs=_JobsRepo(),
             )
         )
 
     assert pipeline.call is None
+
+

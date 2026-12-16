@@ -151,6 +151,10 @@ def test_pipeline_factory_uses_only_development_debug_setting(monkeypatch):
                     rag_ingestion_debug=debug_enabled,
                     chunk_max_chars=1200,
                     chunk_overlap_chars=150,
+                    chunk_quality_size_weight=0.25,
+                    chunk_quality_cohesion_weight=0.25,
+                    chunk_quality_block_integrity_weight=0.30,
+                    chunk_quality_fragmentation_weight=0.20,
                 ),
             )
 
@@ -164,3 +168,5 @@ def test_debug_off_setting_has_false_default(monkeypatch):
 
     monkeypatch.delenv("RAG_INGESTION_DEBUG", raising=False)
     assert Settings(_env_file=None).rag_ingestion_debug is False
+
+

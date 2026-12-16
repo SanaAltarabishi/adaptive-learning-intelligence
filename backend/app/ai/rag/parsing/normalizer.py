@@ -17,3 +17,5 @@ def normalize_text(text: str) -> str:
 def normalize_code(text: str) -> str:
     text = unicodedata.normalize("NFC", text).replace("\r\n", "\n")
     return text.strip("\n")
+
+

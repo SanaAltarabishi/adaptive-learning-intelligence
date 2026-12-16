@@ -47,6 +47,21 @@ class ChunkStore:
         log.info("Stored document %s with %d chunks", doc_id, len(chunks))
         return str(doc_id)
 
+    def list_documents(self, course_id: str) -> list[dict]:
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                "select d.id::text as id, d.title, d.source_uri, d.created_at, "
+                "(select count(*) from document_chunks k where k.document_id=d.id)::int as chunks "
+                "from documents d where d.course_id=%s order by d.created_at desc",
+                (course_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def count_documents(self, course_id: str) -> int:
+        with self._pool.connection() as conn:
+            r = conn.execute("select count(*) as n from documents where course_id=%s",
+                             (course_id,)).fetchone()
+        return int(r["n"])
+
     def delete_document(self, document_id: str) -> None:
         with self._pool.connection() as conn:
             n = conn.execute("delete from documents where id=%s", (document_id,)).rowcount
@@ -72,3 +87,5 @@ class ChunkStore:
             )
             for r in rows
         ]
+
+

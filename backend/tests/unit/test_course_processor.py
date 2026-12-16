@@ -6,7 +6,7 @@ from app.ai.content.question_pipeline import PipelineReport
 
 
 class StubLLM:
-    async def generate(self, system, user, json_mode=False):
+    async def generate(self, system, user, json_mode=False, **_):
         return json.dumps(
             {
                 "concepts": [
@@ -46,6 +46,9 @@ class StubContentRepo:
     def assign_chunk_concepts(self, mapping):
         pass
 
+    def set_concept_status(self, concept_id, status, error=None):
+        pass
+
     def concept_chunks(self, concept_id):
         return [("chunk-id", "Private source passage.")]
 
@@ -59,6 +62,7 @@ class StubQuestionPipeline:
 
 
 def test_course_processor_logs_job_metrics_without_source_text(caplog):
+    """Roadmap only: questions are generated later, per concept, by ConceptGenerator."""
     repo = StubContentRepo()
     processor = CourseProcessor(
         StubLLM(),
@@ -78,7 +82,6 @@ def test_course_processor_logs_job_metrics_without_source_text(caplog):
     log_text = caplog.text
     assert '"event": "processing_started"' in log_text
     assert '"event": "extraction_completed"' in log_text
-    assert '"event": "concept_started"' in log_text
     assert '"event": "processing_finished"' in log_text
     assert '"job_id": "job-id"' in log_text
     assert '"course_id": "course-id"' in log_text
@@ -88,8 +91,8 @@ def test_course_processor_logs_job_metrics_without_source_text(caplog):
     assert '"embedding_duration_ms":' in log_text
     assert '"llm_call_count": 1' in log_text
     assert '"llm_average_response_duration_ms":' in log_text
-    assert '"accepted_count": 1' in log_text
-    assert '"concept_id": "concept-id"' in log_text
     assert "Basics" not in log_text
     assert "Private source passage." not in log_text
     assert repo.statuses == ["processing", "ready"]
+
+

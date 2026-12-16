@@ -11,9 +11,11 @@ log = logging.getLogger(__name__)
 
 
 class OllamaProvider(LLMProvider):
-    def __init__(self, base_url: str, model: str, timeout: float) -> None:
+    def __init__(self, base_url: str, model: str, timeout: float, *, temperature: float = 0.3,
+                 num_ctx: int = 8192, keep_alive: str = "30m") -> None:
         self._url = base_url.rstrip("/")
         self._model = model
+        self._temperature, self._num_ctx, self._keep_alive = temperature, num_ctx, keep_alive
         self._client = httpx.AsyncClient(timeout=timeout)
         self.last_stats: dict[str, Any] = {}
 
@@ -39,23 +41,43 @@ class OllamaProvider(LLMProvider):
             log.exception("Ollama request failed")
             raise LLMUnavailableError("LLM service is unavailable") from exc
 
+    def _options(self, max_tokens: int | None) -> dict[str, Any]:
+        opts: dict[str, Any] = {"temperature": self._temperature, "num_ctx": self._num_ctx}
+        if max_tokens:
+            opts["num_predict"] = int(max_tokens)
+        return opts
+
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def generate(self, system: str, user: str, json_mode: bool = False) -> str:
+    async def generate(self, system: str, user: str, json_mode: bool = False,
+                       max_tokens: int | None = None) -> str:
         payload: dict[str, Any] = {
-            "model": self._model, "stream": False,
-            "messages": [{"role": "system", "content": system},
-                         {"role": "user", "content": user}],
+            "model": self._model,
+            "stream": False,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "options": self._options(max_tokens),
+            "keep_alive": self._keep_alive,
         }
         if json_mode:
             payload["format"] = "json"
         msg = await self._post_chat(payload)
         return str(msg.get("content", ""))
 
-    async def chat(self, messages: list[dict[str, Any]],
-                   tools: list[dict[str, Any]] | None = None) -> ChatReply:
-        payload: dict[str, Any] = {"model": self._model, "stream": False, "messages": messages}
+    async def chat(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
+        max_tokens: int | None = None,
+    ) -> ChatReply:
+        payload: dict[str, Any] = {
+            "model": self._model,
+            "stream": False,
+            "messages": messages,
+            "options": self._options(max_tokens),
+            "keep_alive": self._keep_alive,
+        }
         if tools:
             payload["tools"] = tools
         msg = await self._post_chat(payload)
@@ -69,7 +91,7 @@ class OllamaProvider(LLMProvider):
                 except json.JSONDecodeError:
                     args = {}
             if fn.get("name"):
-                calls.append(ToolCall(str(fn["name"]), args if isinstance(args, dict) else {}))
+                calls.append(
+                    ToolCall(str(fn["name"]), args if isinstance(args, dict) else {})
+                )
         return ChatReply(str(msg.get("content", "")), calls, msg)
-
-# if we can use the if status code 200 > so we can start handle and not waiting the entire stuff to finish then to start ?

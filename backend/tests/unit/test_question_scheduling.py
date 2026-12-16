@@ -2,8 +2,6 @@ import asyncio
 import json
 from collections import Counter
 
-from app.ai.content import processor as processor_module
-from app.ai.content.processor import CourseProcessor
 from app.ai.content.question_pipeline import (
     ChunkText,
     PipelineReport,
@@ -29,7 +27,7 @@ class _LLM:
         self.solver_calls = 0
         self.prompts = []
 
-    async def generate(self, system, user, json_mode=False):
+    async def generate(self, system, user, json_mode=False, **_):
         if system.startswith("You write ONE"):
             self.prompts.append(user)
             return json.dumps(_DRAFT)
@@ -146,12 +144,14 @@ def test_duplicate_embedding_rejects_without_calling_solver_and_prompt_avoids_st
     sink = _Sink(stems=[old_stem], active=1)
     pipeline = _pipeline(llm, embedder, sink)
 
+    # two facts: the target is capped at one question per fact, so one fact alone
+    # would already count as "target met" with the one active question of the sink
     asyncio.run(
         pipeline.generate_for_concept(
             "concept",
             "Concept",
             "Description",
-            [ChunkText("chunk", _SOURCE)],
+            [ChunkText("chunk", _SOURCE + " A second sentence adds more detail here.")],
             target=2,
             max_attempts=1,
         )
@@ -260,42 +260,10 @@ class _FairPipeline:
         return PipelineReport(active=accepted, attempts=1, target_met=True)
 
 
-def test_round_scheduling_gives_other_concepts_a_turn(monkeypatch):
-    async def extract(llm, outline, max_concepts, metrics):
-        return [
-            SimpleConcept("hard", "hard concept"),
-            SimpleConcept("easy", "easy concept"),
-        ]
-
-    monkeypatch.setattr(processor_module, "build_outline", lambda items: "outline")
-    monkeypatch.setattr(processor_module, "extract_concepts", extract)
-    monkeypatch.setattr(processor_module, "topological_order", lambda graph: [])
-    pipe = _FairPipeline()
-    repo = _ConceptRepo()
-    processor = CourseProcessor(
-        object(),
-        _ConceptEmbedder(),
-        repo,
-        pipe,
-        max_concepts=5,
-        target_questions=2,
-        max_attempts=4,
-        link_min_similarity=0,
-        model_name="test",
-        min_questions_per_stage=1,
-        round_attempts=2,
-        concept_time_budget_seconds=60,
-    )
-
-    summary = asyncio.run(processor.process_course("course", "job"))
-
-    assert pipe.calls[:2] == ["hard", "easy"]
-    assert summary == "2 concepts, 1 new verified questions"
-    assert repo.statuses[-1] == ("ready", summary)
-
-
 class SimpleConcept:
     def __init__(self, name, description):
         self.name = name
         self.description = description
         self.prerequisites = []
+
+

@@ -3,11 +3,14 @@ import logging
 from dataclasses import dataclass
 
 from app.ai.content.processing_metrics import ProcessingMetrics
+from app.ai.content.question_pipeline import extract_json
 from app.ai.content.validators import normalize_for_match
 from app.ai.llm.base import LLMProvider
 from app.learning.graph import CycleDetected, topological_order
 
 log = logging.getLogger(__name__)
+
+EXTRACT_MAX_TOKENS = 3500
 
 SYSTEM = (
     "You analyze the outline of course material and split it into learnable concepts. "
@@ -34,11 +37,6 @@ def build_outline(
     max_depth: int = 2,
     snippet_chars: int = 70,
 ) -> str:
-    """One short entry per distinct heading path (top `max_depth` levels).
-
-    If everything fits, all entries are kept. Otherwise every top-level chapter gets an
-    equal share of the budget, so late chapters can never be cut off entirely.
-    """
     seen: set[tuple[str, ...]] = set()
     groups: dict[str, list[str]] = {}
     for heading, text in items:
@@ -67,11 +65,7 @@ def build_outline(
 
 
 def parse_concepts(raw: str, max_concepts: int) -> list[ConceptDraft]:
-    """Validate LLM output: dedupe, drop unknown/self prerequisites, break cycles."""
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        return []
+    data = extract_json(raw)
     rows = data.get("concepts") if isinstance(data, dict) else None
     if not isinstance(rows, list):
         return []
@@ -121,7 +115,7 @@ async def extract_concepts(
         f"Material outline:\n{outline}"
     )
     for attempt in range(1, 3):
-        request = lambda: llm.generate(SYSTEM, user, json_mode=True)
+        request = lambda: llm.generate(SYSTEM, user, json_mode=True, max_tokens=EXTRACT_MAX_TOKENS)
         raw = (
             await metrics.call_llm("concept_extraction", attempt, request)
             if metrics

@@ -64,7 +64,12 @@ def compute_stages(
     question_counts: Mapping[str, int],
     threshold: float,
     min_questions: int,
+    mastered: Iterable[str] | None = None,
 ) -> list[Stage]:
+    """`mastered`: concept ids with a sticky mastery flag (set when a quiz is PASSED).
+    A later review that lowers p_known must NOT re-lock the stages built on top of it.
+    If omitted, falls back to p_known >= threshold (old behaviour)."""
+    mastered_set = None if mastered is None else set(mastered)
     order = stable_order(concept_order, prereqs)
     prereqs = effective_prereqs(concept_order, prereqs)
     status: dict[str, StageStatus] = {}
@@ -75,7 +80,8 @@ def compute_stages(
         # A stage is locked until EVERY prerequisite is mastered. A prerequisite whose
         # questions are not ready yet still blocks (the old code let it through, which
         # unlocked later stages by accident).
-        if p >= threshold:
+        is_mastered = (cid in mastered_set) if mastered_set is not None else p >= threshold
+        if is_mastered:
             st = StageStatus.MASTERED
         elif any(status.get(d) != StageStatus.MASTERED
                  for d in prereqs.get(cid, ()) if d in status):
@@ -93,5 +99,7 @@ def compute_stages(
 
 def is_playable(status: StageStatus) -> bool:
     return status in (StageStatus.AVAILABLE, StageStatus.IN_PROGRESS, StageStatus.MASTERED)
+
+
 
 

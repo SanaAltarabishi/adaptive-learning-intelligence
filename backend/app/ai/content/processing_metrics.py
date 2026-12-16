@@ -265,3 +265,5 @@ class ProcessingMetrics:
             rejected_count=self.rejected_count,
             rejection_reasons=dict(self.rejection_reasons),
         )
+
+

@@ -5,8 +5,9 @@ from functools import lru_cache
 import jwt
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
 from app.core.config import Settings, get_settings
-from app.core.errors import ForbiddenError, UnauthorizedError
+from app.core.errors import UnauthorizedError
 
 log = logging.getLogger(__name__)
 _bearer = HTTPBearer(auto_error=False)
@@ -14,8 +15,11 @@ _bearer = HTTPBearer(auto_error=False)
 
 @dataclass(frozen=True)
 class CurrentUser:
+    """Every signed-in user is equal: there are no roles. What a user may touch is decided
+    by ownership (courses.owner_id), see app.core.access."""
+
     id: str
-    role: str
+    email: str | None = None
 
 
 @lru_cache
@@ -43,11 +47,4 @@ def current_user(
     if cred is None:
         raise UnauthorizedError("Missing bearer token")
     claims = _decode(cred.credentials, s)
-    role = (claims.get("app_metadata") or {}).get("role", "student")
-    return CurrentUser(id=claims["sub"], role=role)
-
-
-def require_admin(user: CurrentUser = Depends(current_user)) -> CurrentUser:
-    if user.role != "admin":
-        raise ForbiddenError("Admin role required")
-    return user
+    return CurrentUser(id=claims["sub"], email=claims.get("email"))

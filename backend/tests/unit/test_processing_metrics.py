@@ -15,3 +15,5 @@ def test_emit_swallows_serialization_and_logging_failures(monkeypatch):
     metrics.emit("TEST", "logger_failure")
 
     assert len(logger_calls) == 1
+
+

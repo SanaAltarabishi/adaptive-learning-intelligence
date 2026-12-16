@@ -1,11 +1,7 @@
-
-
 import asyncio
 from functools import lru_cache
 
-from app.ai.agent.runner import AgentRunner
 from app.ai.agent.stage_tutor import StageTutor
-from app.ai.agent.tools import build_stage_tools
 from app.ai.content.concept_generator import ConceptGenerator
 from app.ai.content.processor import CourseProcessor
 from app.ai.content.question_pipeline import QuestionPipeline
@@ -19,12 +15,18 @@ from app.ai.rag.retrieval.reranker import CrossEncoderReranker, NoopReranker
 from app.ai.rag.retrieval.retriever import HybridRetriever
 from app.ai.rag.retrieval.store import ChunkStore
 from app.ai.rag.tutor import RAGTutor
+from app.core.access import Access
 from app.core.config import get_settings
 from app.db.pool import get_pool
+from app.learning.lesson_service import LessonService
+from app.learning.placement_service import PlacementService
 from app.learning.service import LearningService
+from app.learning.study_plan import StudyPlanGenerator
 from app.repositories.content_repo import ContentRepo
 from app.repositories.jobs_repo import JobsRepo
+from app.repositories.learning_plan_repo import LearningPlanRepo
 from app.repositories.learning_repo import LearningRepo
+from app.repositories.placement_repo import PlacementRepo
 from app.repositories.quiz_repo import QuizRepo
 
 
@@ -53,6 +55,8 @@ async def close_llm_providers() -> None:
         get_stage_tutor.cache_clear()
         get_course_processor.cache_clear()
         get_concept_generator.cache_clear()
+        get_lesson_service.cache_clear()
+        get_study_plan_generator.cache_clear()
 
 
 @lru_cache
@@ -115,17 +119,58 @@ def get_jobs_repo() -> JobsRepo:
 
 
 @lru_cache
+def get_access() -> Access:
+    return Access(get_pool())
+
+
+@lru_cache
+def get_placement_repo() -> PlacementRepo:
+    return PlacementRepo(get_pool())
+
+
+@lru_cache
+def get_learning_plan_repo() -> LearningPlanRepo:
+    return LearningPlanRepo(get_pool())
+
+
+@lru_cache
+def get_placement() -> PlacementService:
+    return PlacementService(get_placement_repo(), get_repo(), get_content_repo(),
+                            get_jobs_repo(), get_settings())
+
+
+@lru_cache
 def get_learning() -> LearningService:
     return LearningService(get_repo(), get_quiz_repo(), get_settings())
 
 
 @lru_cache
+def get_lesson_service() -> LessonService:
+    return LessonService(
+        get_content_repo(),
+        get_repo(),
+        get_generation_llm(),
+        get_settings().context_max_chars,
+        jobs_repo=get_jobs_repo(),
+    )
+
+
+@lru_cache
+def get_study_plan_generator() -> StudyPlanGenerator:
+    return StudyPlanGenerator(get_generation_llm())
+
+
+@lru_cache
 def get_stage_tutor() -> StageTutor:
     s = get_settings()
-    tools = build_stage_tools(get_retriever(), get_repo(), p_threshold=s.mastery_threshold,
-                              context_max_chars=s.context_max_chars)
-    runner = AgentRunner(get_llm(), tools, s.agent_max_steps, s.agent_tool_max_chars)
-    return StageTutor(runner, get_tutor(), s.agent_history_turns)
+    return StageTutor(
+        get_retriever(),
+        get_repo(),
+        get_llm(),
+        context_max_chars=s.context_max_chars,
+        max_turns=s.agent_history_turns,
+        p_threshold=s.mastery_threshold,
+    )
 
 
 @lru_cache
@@ -142,12 +187,12 @@ def get_course_processor() -> CourseProcessor:
         model_name=s.generation_ollama_model or s.ollama_model, jobs_repo=get_jobs_repo())
 
 
-
-
 @lru_cache
 def get_concept_generator() -> ConceptGenerator:
     s = get_settings()
     pipeline = QuestionPipeline(
         get_generation_llm(), get_embedder(), get_content_repo(), quote_min_chars=s.quote_min_chars,
         dup_similarity=s.question_dup_similarity, option_max_similarity=s.option_max_similarity)
-    return ConceptGenerator(pipeline, get_content_repo(), get_jobs_repo())
+    return ConceptGenerator(
+        pipeline, get_content_repo(), get_jobs_repo(), lesson_service=get_lesson_service()
+    )

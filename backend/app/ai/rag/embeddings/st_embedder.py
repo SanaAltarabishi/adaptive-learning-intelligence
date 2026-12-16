@@ -22,3 +22,5 @@ class SentenceTransformerEmbedder:
 
     def embed_query(self, text: str) -> list[float]:
         return self._model.encode(f"query: {text}", normalize_embeddings=True).tolist()
+
+

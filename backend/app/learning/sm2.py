@@ -16,6 +16,16 @@ def quality_from_outcome(correct: bool, difficulty: float) -> int:
     return 5 if difficulty < 0.34 else 4 if difficulty < 0.67 else 3
 
 
+def quality_from_session(correct: int, total: int, passed: bool) -> int:
+    """One SM-2 review per quiz SESSION (not per answer). Quality from session accuracy."""
+    if total <= 0:
+        return 0
+    ratio = correct / total
+    if not passed:
+        return 2 if ratio >= 0.5 else 1
+    return 5 if ratio >= 0.9 else 4 if ratio >= 0.75 else 3
+
+
 def review(state: ReviewState, quality: int) -> ReviewState:
     """Original SM-2 (Wozniak, 1990)."""
     if not 0 <= quality <= 5:
@@ -36,3 +46,5 @@ def review(state: ReviewState, quality: int) -> ReviewState:
 
 def next_due(now: datetime, state: ReviewState) -> datetime:
     return now.astimezone(timezone.utc) + timedelta(days=state.interval_days)
+
+

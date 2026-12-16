@@ -161,7 +161,7 @@ def test_ollama_provider_retains_chat_statistics():
 
 
 class _PipelineLLM:
-    async def generate(self, system, user, json_mode=False):
+    async def generate(self, system, user, json_mode=False, **_):
         if "You write ONE multiple-choice question" in system:
             return json.dumps(
                 {
@@ -236,3 +236,5 @@ def test_question_pipeline_persists_and_logs_verdict_scores(caplog):
         + _logged_events(caplog, "candidate_rejected")
     )
     assert set(candidate_events[0]["scores"]) == set(sink.saved["scores"])
+
+

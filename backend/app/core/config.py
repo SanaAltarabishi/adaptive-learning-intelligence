@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     cors_origins: str = "http://localhost:3000"
     max_upload_mb: int = 25
+    max_courses_per_user: int = 10
+    max_documents_per_course: int = 30
+    max_processing_courses_per_user: int = 2
 
     database_url: str = ""
     supabase_url: str = ""
@@ -22,7 +25,9 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "qwen2.5:7b"
     llm_timeout_seconds: float = 180.0
-    # Optional stronger model/endpoint for offline content generation (worker only)
+    llm_temperature: float = 0.3
+    llm_num_ctx: int = 6144
+    llm_keep_alive: str = "30m"
     generation_ollama_model: str = ""
     generation_ollama_base_url: str = ""
 
@@ -42,17 +47,27 @@ class Settings(BaseSettings):
     context_max_chars: int = 6000
     rag_ingestion_debug: bool = False
 
-    # learning / stages
-    mastery_threshold: float = 0.95
-    bkt_p_init: float = 0.2
-    bkt_p_learn: float = 0.15
-    bkt_p_slip: float = 0.1
-    bkt_p_guess: float = 0.2
-    quiz_min_attempts: int = 3
-    quiz_max_attempts: int = 10
-    min_questions_per_stage: int = 4
+    rag_min_term_coverage: float = 0.35
+    rag_min_rerank_score: float = -2.0
+    rag_min_answer_overlap: int = 2
 
-    # automatic content pipeline
+    mastery_threshold: float = 0.95
+    repeat_question_weight: float = 0.5
+    bkt_p_init: float = 0.2
+    bkt_p_learn: float = 0.10
+    bkt_p_slip: float = 0.1
+    bkt_p_guess: float = 0.25
+    quiz_min_attempts: int = 5
+    quiz_max_attempts: int = 10
+    min_questions_per_stage: int = 5
+    study_plan_max_revisions_per_day: int = 12
+
+    placement_prefetch: bool = True
+    placement_min_correct_to_place_out: int = 2
+    placement_probe_target: int = 2
+    placement_probe_max_attempts: int = 4
+    question_batch_size: int = 3
+
     max_concepts_per_course: int = 30
     target_questions_per_concept: int = 8
     max_questions_per_fact: int = 1
@@ -66,21 +81,20 @@ class Settings(BaseSettings):
     option_max_similarity: float = 0.97
     quote_min_chars: int = 20
     link_min_similarity: float = 0.0
-    report_quarantine_threshold: int = 3
+    report_quarantine_threshold: int = 1
 
-    # lazy (stage-by-stage) generation
     lazy_generation: bool = True
-    stage_target_questions: int = 6
-    stage_max_attempts: int = 12
+    stage_target_questions: int = 8
+    stage_max_attempts: int = 16
     stage_time_budget_seconds: int = 240
     stage_prefetch: bool = True
-    stage_prefetch_limit: int = 2
-    # agent
+    worker_concurrency: int = 1
+    stage_prefetch_limit: int = 1
+
     agent_max_steps: int = 4
     agent_tool_max_chars: int = 3000
     agent_history_turns: int = 6
 
-    # worker
     worker_poll_seconds: float = 3.0
     job_max_attempts: int = 3
     job_stale_minutes: int = 30

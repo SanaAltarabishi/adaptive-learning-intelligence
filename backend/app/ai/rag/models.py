@@ -50,3 +50,5 @@ class RetrievedChunk:
     @score.setter
     def score(self, value: float) -> None:
         self.rrf_score = value
+
+

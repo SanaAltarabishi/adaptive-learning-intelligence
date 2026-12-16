@@ -91,9 +91,18 @@ class DoclingParser:
         document_items = list(doc.iterate_items())
         picture_children: dict[int, list[tuple[int, Any]]] = {}
         picture_child_ids: set[int] = set()
+        seen_captions: set[str] = set()
+
         for parent, _ in document_items:
             if _item_label(parent) != "picture":
                 continue
+            # Mark both children and referenced captions so captions are never emitted twice
+            for cap_ref in getattr(parent, "captions", None) or []:
+                try:
+                    cap_item = _resolve_child(cap_ref, doc)
+                    picture_child_ids.add(id(cap_item))
+                except Exception:
+                    log.debug("Could not resolve Docling picture caption ref", exc_info=True)
             children = []
             for child_index, child_ref in enumerate(
                 getattr(parent, "children", None) or [], start=1
@@ -126,7 +135,11 @@ class DoclingParser:
             text = (getattr(item, "text", "") or "").strip()
 
             if label in _HEADING_LABELS and text:
-                depth = max(0, int(getattr(item, "level", level or 1)) - 1) if label == "section_header" else 0
+                depth = (
+                    max(0, int(getattr(item, "level", level or 1)) - 1)
+                    if label == "section_header"
+                    else 0
+                )
                 headings = headings[:depth] + [text]
                 continue
             path_ = tuple(headings)
@@ -158,11 +171,13 @@ class DoclingParser:
                     "picture_id": picture_id,
                     "docling_label": label,
                 }
-                if caption.strip():
+                norm_cap = normalize_text(caption) if caption.strip() else ""
+                if norm_cap and norm_cap not in seen_captions:
+                    seen_captions.add(norm_cap)
                     elements.append(
                         Element(
                             ContentType.IMAGE,
-                            normalize_text(caption),
+                            norm_cap,
                             path_,
                             page,
                             picture_metadata,
@@ -183,6 +198,8 @@ class DoclingParser:
                     if child_value is None:
                         continue
                     child_type, child_text = child_value
+                    if child_label == "caption" and child_text in seen_captions:
+                        continue
                     child_page, child_bbox = _item_location(child, page)
                     child_metadata = {
                         "parent_picture_id": picture_id,
@@ -201,10 +218,13 @@ class DoclingParser:
                             child_metadata,
                         )
                     )
+            elif label == "caption":
+                norm_cap = normalize_text(text)
+                if norm_cap and norm_cap not in seen_captions:
+                    seen_captions.add(norm_cap)
+                    elements.append(Element(ContentType.TEXT, norm_cap, path_, page, metadata))
             elif text:
                 elements.append(
                     Element(ContentType.TEXT, normalize_text(text), path_, page, metadata)
                 )
         return elements
-#what about the annotationss in teh images? todo: we have to handle this in better way
-# the output is Markdown only with table otherwise its text

@@ -18,11 +18,18 @@ class ChatReply:
 
 class LLMProvider(ABC):
     @abstractmethod
-    async def generate(self, system: str, user: str, json_mode: bool = False) -> str: ...
+    async def generate(self, system: str, user: str, json_mode: bool = False,
+                       max_tokens: int | None = None) -> str:
+        """max_tokens caps the OUTPUT length of this call (None = the model's default).
+        Each caller sets the budget its answer needs: a verdict is 30 tokens, a concept map
+        is thousands; one global cap would truncate the long ones."""
 
     @abstractmethod
     async def chat(self, messages: list[dict[str, Any]],
-                   tools: list[dict[str, Any]] | None = None) -> ChatReply: ...
+                   tools: list[dict[str, Any]] | None = None,
+                   max_tokens: int | None = None) -> ChatReply: ...
 
     @abstractmethod
     async def aclose(self) -> None: ...
+
+

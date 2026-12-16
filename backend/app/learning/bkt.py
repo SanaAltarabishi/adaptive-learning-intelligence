@@ -29,5 +29,16 @@ def update_mastery(p_known: float, correct: bool, params: BKTParams) -> float:
     return posterior + (1 - posterior) * params.p_learn
 
 
+def update_mastery_weighted(p_known: float, correct: bool, params: BKTParams,
+                            weight: float = 1.0) -> float:
+    """Same as update_mastery but moves only `weight` of the way (0..1).
+    Used for questions the student has already seen: memorising must not count as learning."""
+    new = update_mastery(p_known, correct, params)
+    w = min(1.0, max(0.0, weight))
+    return p_known + (new - p_known) * w
+
+
 def is_mastered(p_known: float, threshold: float = 0.95) -> bool:
     return p_known >= threshold
+
+

@@ -1,6 +1,5 @@
 import asyncio
 from contextlib import contextmanager
-from dataclasses import dataclass, field
 from types import SimpleNamespace
 
 import pytest
@@ -8,10 +7,7 @@ from psycopg import OperationalError
 from psycopg_pool import PoolTimeout
 
 from app import worker
-from app.ai.content import processor as processor_module
-from app.ai.content.processor import CourseProcessor
-from app.ai.content.question_pipeline import ChunkText, PipelineReport, QuestionPipeline
-from app.core.errors import LLMUnavailableError
+from app.ai.content.question_pipeline import ChunkText, QuestionPipeline
 from app.repositories.jobs_repo import JobsRepo
 
 
@@ -86,7 +82,7 @@ def test_worker_poll_error_does_not_stop_loop_and_resets_backoff(
 
 
 class _InvalidDraftLLM:
-    async def generate(self, system, user, json_mode=False):
+    async def generate(self, system, user, json_mode=False, **_):
         return "not valid json"
 
 
@@ -133,120 +129,6 @@ def test_question_pipeline_calls_progress_after_each_attempt():
     )
 
     assert len(progress_calls) == 3
-
-
-@dataclass
-class _Concept:
-    name: str
-    description: str
-    prerequisites: list[str] = field(default_factory=list)
-
-
-class _CourseRepo:
-    def __init__(self):
-        self.statuses = []
-
-    def set_course_status(self, course_id, status, summary):
-        self.statuses.append((status, summary))
-
-    def course_outline_items(self, course_id):
-        return ["outline"]
-
-    def upsert_concept(self, course_id, name, description, order):
-        return f"id-{name}"
-
-    def add_prerequisite(self, concept_id, prerequisite_id):
-        pass
-
-    def prerequisites(self, course_id):
-        return {}
-
-    def chunk_embeddings(self, course_id):
-        return []
-
-    def assign_chunk_concepts(self, mapping):
-        pass
-
-    def concept_chunks(self, concept_id):
-        return [("chunk", "source text")]
-
-
-class _CourseEmbedder:
-    def embed_passages(self, texts):
-        return [[float(index + 1), 0.0] for index, _ in enumerate(texts)]
-
-
-class _TouchRepo:
-    def __init__(self):
-        self.touched = []
-
-    def touch(self, job_id):
-        self.touched.append(job_id)
-
-
-class _ConceptPipeline:
-    def __init__(self, fail_all=False):
-        self.fail_all = fail_all
-
-    async def generate_for_concept(
-        self, concept_id, name, description, chunks, target, max_attempts, metrics,
-        on_progress=None,
-    ):
-        if self.fail_all or name == "fails":
-            raise LLMUnavailableError("service unavailable")
-        for _ in range(2):
-            await on_progress()
-        return PipelineReport(active=2)
-
-
-def _make_processor(monkeypatch, fail_all=False):
-    repo = _CourseRepo()
-    jobs = _TouchRepo()
-
-    async def extract(llm, outline, max_concepts, metrics):
-        return [_Concept("fails", "first"), _Concept("succeeds", "second")]
-
-    monkeypatch.setattr(processor_module, "build_outline", lambda items: "outline")
-    monkeypatch.setattr(processor_module, "extract_concepts", extract)
-    monkeypatch.setattr(processor_module, "topological_order", lambda graph: [])
-    processor = CourseProcessor(
-        object(),
-        _CourseEmbedder(),
-        repo,
-        _ConceptPipeline(fail_all),
-        max_concepts=5,
-        target_questions=2,
-        max_attempts=2,
-        link_min_similarity=0.0,
-        model_name="test-model",
-        jobs_repo=jobs,
-    )
-    return processor, repo, jobs
-
-
-def test_one_failed_concept_leaves_course_ready_and_touches_per_attempt(monkeypatch):
-    processor, repo, jobs = _make_processor(monkeypatch)
-
-    summary = asyncio.run(processor.process_course("course", "job"))
-
-    assert summary == (
-        "2 concepts, 2 new verified questions; incomplete: fails"
-    )
-    assert repo.statuses == [
-        ("processing", None),
-        ("ready", summary),
-    ]
-    assert jobs.touched == ["job"] * 4
-
-
-def test_all_failed_concepts_raise_and_mark_course_failed(monkeypatch):
-    processor, repo, _ = _make_processor(monkeypatch, fail_all=True)
-
-    with pytest.raises(RuntimeError, match="All concepts failed"):
-        asyncio.run(processor.process_course("course", "job"))
-
-    assert repo.statuses[0] == ("processing", None)
-    assert repo.statuses[1][0] == "failed"
 
 
 class _FakeCursor:
@@ -300,3 +182,5 @@ def test_enqueue_unique_inserts_when_no_queued_or_running_job_exists():
 
     assert result == "new-job"
     assert any(query.startswith("insert into jobs") for query, _ in pool.connection_obj.queries)
+
+

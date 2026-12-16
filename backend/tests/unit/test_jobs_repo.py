@@ -46,3 +46,5 @@ def test_requeue_stale_uses_heartbeat_when_available():
 
     assert requeued == 1
     assert [job["status"] for job in jobs] == ["running", "queued"]
+
+

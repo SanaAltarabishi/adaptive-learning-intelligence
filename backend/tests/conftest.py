@@ -14,3 +14,5 @@ def _eager_generation_for_legacy_tests(request, monkeypatch):
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+

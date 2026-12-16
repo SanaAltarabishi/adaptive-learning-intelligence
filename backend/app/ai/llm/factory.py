@@ -11,4 +11,7 @@ def build_llm(s: Settings, for_generation: bool = False) -> LLMProvider:
     if for_generation:
         model = s.generation_ollama_model or model
         url = s.generation_ollama_base_url or url
-    return OllamaProvider(url, model, s.llm_timeout_seconds)
+    return OllamaProvider(url, model, s.llm_timeout_seconds, temperature=s.llm_temperature,
+                          num_ctx=s.llm_num_ctx, keep_alive=s.llm_keep_alive)
+
+

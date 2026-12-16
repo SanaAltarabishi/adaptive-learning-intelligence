@@ -86,3 +86,5 @@ def test_lifespan_clears_provider_caches_and_allows_recreation(monkeypatch):
         assert deps.get_llm() is replacement
     finally:
         asyncio.run(deps.close_llm_providers())
+
+

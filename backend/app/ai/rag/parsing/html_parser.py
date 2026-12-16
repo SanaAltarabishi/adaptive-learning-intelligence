@@ -47,11 +47,13 @@ class _HTMLToElements(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.elements: list[Element] = []
         self.headings: list[str] = []
+        self.current_anchor: str = ""
         self.text_parts: list[str] = []
         self.text_links: list[dict[str, str]] = []
         self.anchor_href: str | None = None
         self.anchor_parts: list[str] = []
         self.heading_parts: list[str] | None = None
+        self.heading_id: str = ""
         self.pre_parts: list[str] | None = None
         self.pre_language = ""
         self.skip_stack: list[str] = []
@@ -60,10 +62,13 @@ class _HTMLToElements(HTMLParser):
         self.table_row: list[str] | None = None
         self.table_cell: list[str] | None = None
 
+    def _base_metadata(self) -> dict[str, Any]:
+        return {"anchor": self.current_anchor} if self.current_anchor else {}
+
     def _flush_text(self) -> None:
         text = normalize_text("".join(self.text_parts))
         if text:
-            metadata: dict[str, Any] = {}
+            metadata = self._base_metadata()
             if self.text_links:
                 metadata["links"] = list(self.text_links)
             self.elements.append(
@@ -101,10 +106,14 @@ class _HTMLToElements(HTMLParser):
             self.skip_stack.append(tag)
             return
 
+        if tag == "section" and attributes.get("id"):
+            self.current_anchor = attributes["id"]
+
         heading = _HEADING.match(tag)
         if heading:
             self._flush_text()
             self.heading_parts = []
+            self.heading_id = attributes.get("id", "")
             return
 
         if tag == "pre":
@@ -164,21 +173,20 @@ class _HTMLToElements(HTMLParser):
             return
         if tag == "img":
             alt = normalize_text(attributes.get("alt", ""))
+            meta = {
+                **self._base_metadata(),
+                **{
+                    key: value
+                    for key, value in (
+                        ("alt", attributes.get("alt")),
+                        ("src", attributes.get("src")),
+                        ("title", attributes.get("title")),
+                    )
+                    if value
+                },
+            }
             self.elements.append(
-                Element(
-                    ContentType.IMAGE,
-                    alt,
-                    tuple(self.headings),
-                    metadata={
-                        key: value
-                        for key, value in (
-                            ("alt", attributes.get("alt")),
-                            ("src", attributes.get("src")),
-                            ("title", attributes.get("title")),
-                        )
-                        if value
-                    },
-                )
+                Element(ContentType.IMAGE, alt, tuple(self.headings), metadata=meta)
             )
             return
         if tag in _BLOCK_TAGS and not (tag == "p" and self.list_stack):
@@ -199,13 +207,18 @@ class _HTMLToElements(HTMLParser):
                 level = int(heading.group(1))
                 self.headings = self.headings[: level - 1]
                 self.headings.append(content)
+                if self.heading_id:
+                    self.current_anchor = self.heading_id
             self.heading_parts = None
+            self.heading_id = ""
             return
 
         if tag == "pre" and self.pre_parts is not None:
             content = normalize_code("".join(self.pre_parts))
             if content:
-                metadata = {"language": self.pre_language} if self.pre_language else {}
+                metadata = self._base_metadata()
+                if self.pre_language:
+                    metadata["language"] = self.pre_language
                 self.elements.append(
                     Element(
                         ContentType.CODE,
@@ -275,6 +288,7 @@ class _HTMLToElements(HTMLParser):
                 ContentType.TABLE,
                 "\n".join(lines),
                 tuple(self.headings),
+                metadata=self._base_metadata(),
             )
         )
 
