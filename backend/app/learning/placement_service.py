@@ -1,39 +1,29 @@
-"""Placement test orchestration: DB + question availability + generation requests.
-The algorithm itself lives in app.learning.placement (pure)."""
+"""Placement test orchestration: a FIXED test, fully generated before the student starts.
+
+Nothing here calls an LLM: the questions already exist (see placement_prep + the worker), the
+student reads them all, answers, and submits once. Grading is deterministic."""
 
 import logging
 
 from app.core.config import Settings
 from app.core.errors import ConflictError, NotFoundError, ValidationFailed
-from app.learning.decisions import pick_question
 from app.learning.placement import (
-    PROBE_DIFFICULTY,
-    PlacementState,
-    decide,
-    lookahead,
-    max_questions,
-    next_probe,
-    record,
-    skip_confirmation,
+    MIN_STAGES_FOR_PLACEMENT,
+    estimate,
+    grade,
+    level_of,
 )
+from app.learning.placement_prep import prepare_placement
 from app.learning.stages import stable_order
-from app.repositories.jobs_repo import PRIORITY_PREFETCH, PRIORITY_QUESTIONS
+from app.repositories.jobs_repo import PRIORITY_QUESTIONS
 
 log = logging.getLogger(__name__)
-
-MIN_STAGES_FOR_PLACEMENT = 4
-PRIORITY_CURRENT = PRIORITY_QUESTIONS  # the student is waiting for this one
-PRIORITY_AHEAD = PRIORITY_PREFETCH  # likely next probe, generated in the background
 
 
 class PlacementService:
     def __init__(self, placements, learning, content, jobs, settings: Settings) -> None:
         self._p, self._l, self._c, self._jobs, self._s = (
-            placements,
-            learning,
-            content,
-            jobs,
-            settings,
+            placements, learning, content, jobs, settings,
         )
 
     # ------------------------------------------------------------------ status
@@ -41,13 +31,19 @@ class PlacementService:
         if not self._l.owns_course(user_id, course_id):
             raise NotFoundError("Course not found")
 
+    def _order(self, course_id: str) -> list[str]:
+        concepts = self._l.concepts(course_id)  # ordered by order_index, name
+        return stable_order([c["id"] for c in concepts], self._l.prerequisites(course_id))
+
     def status(self, user_id: str, course_id: str) -> dict:
+        """state: unavailable | preparing | not_started | active | done | skipped."""
         self._check_owner(user_id, course_id)
         row = self._p.latest(user_id, course_id)
         if row:
+            total = len((row.get("state") or {}).get("question_ids") or [])
             return {
                 "state": row["status"],
-                "max_questions": self._max_for(row),
+                "max_questions": total,
                 "session_id": row["id"] if row["status"] == "active" else None,
             }
         info = self._c.course_status(course_id)
@@ -59,12 +55,17 @@ class PlacementService:
             or self._l.has_progress(user_id, course_id)
         ):
             return {"state": "unavailable", "max_questions": 0, "session_id": None}
-        return {"state": "not_started", "max_questions": 0, "session_id": None}
+        items = self._p.items(course_id)
+        if not items:
+            # A course processed before the fixed test existed: prepare it now (idempotent).
+            self._prepare_legacy(course_id)
+            return {"state": "preparing", "max_questions": 0, "session_id": None}
+        return {"state": "not_started", "max_questions": len(items), "session_id": None}
 
-    @staticmethod
-    def _max_for(row: dict) -> int:
-        st = row.get("state") or {}
-        return max_questions(PlacementState.from_dict(st)) if st.get("order") else 0
+    def _prepare_legacy(self, course_id: str) -> None:
+        self._c.set_course_status(course_id, "processing", "Preparing your level test")
+        prepare_placement(self._c, self._jobs, course_id, self._order(course_id))
+        self._c.finalize_course_readiness(course_id, None)
 
     # ------------------------------------------------------------------- start
     def start(self, user_id: str, course_id: str) -> dict:
@@ -73,71 +74,82 @@ class PlacementService:
             return current
         if current["state"] != "not_started":
             raise ConflictError("A placement test is not available for this course")
-        concepts = self._l.concepts(course_id)
-        order = stable_order(
-            [c["id"] for c in concepts], self._l.prerequisites(course_id)
-        )
-        state = PlacementState(order)
-        row = self._p.create(user_id, course_id, state.to_dict())
-        self._advance(row, state)  # picks the first probe and requests its questions
+        items = self._p.items(course_id)
+        state = {
+            "order": self._order(course_id),
+            "question_ids": [i["question_id"] for i in items],
+            "answers": {},
+        }
+        row = self._p.create(user_id, course_id, state)  # double tap -> the running one
         return {
-            "state": "active",
-            "session_id": row["id"],
-            "max_questions": max_questions(state),
+            "state": "active" if row["status"] == "active" else row["status"],
+            "session_id": row["id"] if row["status"] == "active" else None,
+            "max_questions": len(state["question_ids"]),
         }
 
     def skip(self, user_id: str, course_id: str) -> None:
         self._check_owner(user_id, course_id)
-        if self._p.latest(user_id, course_id) and not self._p.has_active(
-            user_id, course_id
-        ):
+        if self._p.latest(user_id, course_id) and not self._p.has_active(user_id, course_id):
             return
         self._p.skip(user_id, course_id)
+        self._start_first_stage(course_id, self._order(course_id))
 
-    # -------------------------------------------------------------------- next
-    def next(self, user_id: str, session_id: str) -> dict:
+    # -------------------------------------------------------------------- test
+    def test(self, user_id: str, session_id: str) -> dict:
+        """The complete test, no answers included. One query for all questions."""
         row = self._owned(user_id, session_id)
-        state = PlacementState.from_dict(row["state"])
+        if row["status"] == "skipped":
+            raise ConflictError("This placement test was skipped")
+        result = self._result_view(row) if row["status"] == "done" else None
+        ids = (row["state"] or {}).get("question_ids") or []
+        names = {c["id"]: c["name"] for c in self._l.concepts(row["course_id"])}
+        by_id = {q.id: q for q in self._l.questions_by_ids(ids)}
+        questions = [
+            {"id": q.id, "stem": q.stem, "options": q.options,
+             "concept": names.get(q.concept_id, "")}
+            for qid in ids if (q := by_id.get(qid))
+        ]
+        return {"session_id": row["id"], "status": row["status"], "questions": questions,
+                "result": result}
+
+    # ------------------------------------------------------------------ submit
+    def submit(self, user_id: str, session_id: str, answers: list[dict]) -> dict:
+        row = self._owned(user_id, session_id)
         if row["status"] == "done":
-            return self._view("done", state, None, self._result_view(state))
+            return self._result_view(row)  # duplicate submit: the stored result, nothing recomputed
         if row["status"] != "active":
             raise ConflictError("This placement test was skipped")
-        phase, question = self._advance(row, state)
-        if phase == "done":
-            return self._view("done", state, None, self._result_view(state))
-        return self._view(phase, state, question, None)
-
-    # ------------------------------------------------------------------ answer
-    def answer(
-        self, user_id: str, session_id: str, question_id: str, selected: int
-    ) -> dict:
-        row = self._owned(user_id, session_id)
-        if row["status"] != "active":
-            raise ConflictError("This placement test is already finished")
-        state = PlacementState.from_dict(row["state"])
-        cur = state.current
-        if not cur or cur["question_id"] != question_id:
-            raise ConflictError("That question is not the current placement question")
-        q = self._l.get_question(question_id)
-        if not 0 <= selected < len(q.options):
-            raise ValidationFailed("Option index out of range")
-        correct = selected == q.correct_index  # deterministic grading, never the LLM
-        record(state, cur["concept_id"], correct)
-        state.current = None
-        done = next_probe(state) is None
-        result = None
-        if done:
-            result = self._finish(row, state)
-        else:
-            self._p.save(row["id"], state.to_dict(), row["version"])
-            self._request_lookahead(row["course_id"], state)
-        return {
-            "correct": correct,
-            "correct_index": q.correct_index,
-            "explanation": q.explanation,
-            "done": done,
-            "result": result,
-        }
+        state = row["state"] or {}
+        if not state.get("question_ids"):
+            raise ConflictError("This placement test is outdated. Skip it or start again.")
+        chosen = {a["question_id"]: int(a["selected_index"]) for a in answers}
+        unknown = set(chosen) - set(state["question_ids"])
+        if unknown:
+            raise ValidationFailed("Answer does not belong to this placement test")
+        questions = self._l.questions_by_ids(state["question_ids"])  # a quarantined one is dropped
+        if not questions:
+            raise ConflictError("This placement test has no usable questions. Skip it or retry.")
+        missing = [q.id for q in questions if q.id not in chosen]
+        if missing:
+            raise ValidationFailed("Answer every question before submitting")
+        for q in questions:
+            if not 0 <= chosen[q.id] < len(q.options):
+                raise ValidationFailed("Option index out of range")
+        tested = grade([(q.concept_id, q.id, q.correct_index) for q in questions], chosen)
+        order = state["order"]
+        results = estimate(order, tested, self._s.bkt_p_init)  # deterministic, never the LLM
+        level = level_of(results)
+        state = {**state, "answers": chosen}
+        try:
+            self._p.submit(row["id"], user_id, row["course_id"], state, level, results,
+                           row["version"])
+        except ConflictError:
+            latest = self._p.get(session_id)
+            if latest and latest["status"] == "done":  # concurrent submit won: same result
+                return self._result_view(latest)
+            raise
+        self._start_first_stage(row["course_id"], order)
+        return self._result_view({**row, "status": "done", "level": level})
 
     # ---------------------------------------------------------------- internals
     def _owned(self, user_id: str, session_id: str) -> dict:
@@ -146,136 +158,29 @@ class PlacementService:
             raise NotFoundError("Placement session not found")
         return row
 
-    def _advance(self, row: dict, state: PlacementState) -> tuple[str, dict | None]:
-        """Make sure the state has a current question. Returns (phase, question dict)."""
-        changed = False
-        while True:
-            if state.current:
-                q = self._question_view(state.current["question_id"])
-                if q:
-                    break
-                state.current = None  # quarantined meanwhile: pick another
-                changed = True
-            cid = next_probe(state)
-            if cid is None:
-                self._finish(row, state)
-                return "done", None
-            qs = self._l.questions_for_concept(cid)
-            confirming = cid in state.answers
-            fresh = [x for x in qs if x.id not in state.used]
-            if confirming and not fresh:
-                skip_confirmation(state, cid)  # only one question exists for it
-                changed = True
-                continue
-            if fresh:
-                qid = pick_question(
-                    [(x.id, x.difficulty) for x in fresh], PROBE_DIFFICULTY
-                )
-                state.current = {"concept_id": cid, "question_id": qid}
-                state.used.append(qid)
-                changed = True
-                continue
-            status = self._content_status(row["course_id"]).get(cid, "pending")
-            if status == "failed" or status == "ready":
-                # no usable questions will ever come for this concept: count it as unknown
-                log.warning(
-                    "placement: no questions for concept %s (%s), counted as unknown",
-                    cid,
-                    status,
-                )
-                record(state, cid, False)
-                changed = True
-                continue
-            self._request(cid, PRIORITY_CURRENT)
-            if changed:
-                state.current = None
-                row["version"] = self._p.save(
-                    row["id"], state.to_dict(), row["version"]
-                )
-            self._request_lookahead(row["course_id"], state)
-            return "preparing", None
-        if changed:
-            row["version"] = self._p.save(row["id"], state.to_dict(), row["version"])
-            self._request_lookahead(row["course_id"], state)
-        return "question", self._question_view(state.current["question_id"])
-
-    def _finish(self, row: dict, state: PlacementState) -> dict:
-        res = decide(state, self._s.placement_min_correct_to_place_out)
-        self._l.apply_placement(row["user_id"], res.priors, set(res.placed_out))
-        self._p.finish(row["id"], state.to_dict(), res.level, row["version"])
-        row["status"] = "done"
-        return self._result_view(state)
-
-    def _result_view(self, state: PlacementState) -> dict:
-        res = decide(state, self._s.placement_min_correct_to_place_out)
+    def _result_view(self, row: dict) -> dict:
+        rows = self._p.results(row["user_id"], row["course_id"])
+        tested = [r for r in rows if r["tested"]]
         return {
-            "placed_out": len(res.placed_out),
-            "total": len(state.order),
-            "level": round(res.level, 2),
-            "correct": res.correct_probes,
-            "asked": state.asked,
+            "level": round(float(row.get("level") or 0.0), 2),
+            "correct": sum(r["correct"] for r in tested),
+            "total": sum(r["total"] for r in tested),
+            "concepts": [
+                {"concept_id": r["concept_id"], "name": r["name"], "correct": r["correct"],
+                 "total": r["total"], "score": round(float(r["score"]), 2),
+                 "p_init": round(float(r["p_init"]), 2)}
+                for r in tested
+            ],
         }
 
-    @staticmethod
-    def _view(
-        phase: str, state: PlacementState, question: dict | None, result: dict | None
-    ) -> dict:
-        return {
-            "phase": phase,
-            "question": question,
-            "answered": state.asked,
-            "max_questions": max_questions(state),
-            "result": result,
-        }
-
-    def _question_view(self, question_id: str) -> dict | None:
-        try:
-            q = self._l.get_question(question_id)
-        except NotFoundError:
-            return None
-        return {"id": q.id, "stem": q.stem, "options": q.options}  # never the answer
-
-    def _content_status(self, course_id: str) -> dict[str, str]:
-        return {
-            c["id"]: c.get("content_status", "pending")
-            for c in self._l.concepts(course_id)
-        }
-
-    def _enqueue_probe(self, concept_id: str, priority: int) -> None:
-        if callable(getattr(type(self._jobs), "enqueue_placement_probe", None)):
-            self._jobs.enqueue_placement_probe(concept_id, priority=priority)
-        else:
-            self._jobs.enqueue_concept(concept_id, priority=priority)
-
-    def _request(self, concept_id: str, priority: int) -> None:
-        status = self._content_status_of(concept_id)
-        if status in ("pending", "failed"):
-            self._c.set_concept_status(concept_id, "queued", None)
-        if status != "ready":
-            self._enqueue_probe(concept_id, priority)
-
-    def _content_status_of(self, concept_id: str) -> str:
-        info = self._l.concept_info(concept_id)
-        return self._content_status(info.course_id).get(concept_id, "pending")
-
-    def _request_lookahead(self, course_id: str, state: PlacementState) -> None:
-        if not self._s.placement_prefetch:
+    def _start_first_stage(self, course_id: str, order: list[str]) -> None:
+        """The level is known (or the test was skipped): only now build the first stage, so its
+        question count and difficulty follow the level."""
+        if not order:
             return
-        statuses = self._content_status(course_id)
-        candidates = (
-            lookahead(state, depth=2)
-            if hasattr(lookahead, "__code__") and lookahead.__code__.co_argcount >= 2
-            else lookahead(state)
-        )
-        for idx, cid in enumerate(candidates):
-            if (
-                statuses.get(cid, "pending") == "pending"
-                and len(self._l.questions_for_concept(cid)) < 2
-            ):
-                self._c.set_concept_status(cid, "queued", None)
-                prio = (
-                    max(PRIORITY_AHEAD, PRIORITY_CURRENT - 2)
-                    if idx < 2
-                    else PRIORITY_AHEAD
-                )
-                self._enqueue_probe(cid, prio)
+        cid = order[0]
+        status = {c["id"]: c.get("content_status", "pending")
+                  for c in self._l.concepts(course_id)}.get(cid, "pending")
+        if status in ("pending", "failed"):
+            self._c.set_concept_status(cid, "queued", None)
+            self._jobs.enqueue_concept(cid, priority=PRIORITY_QUESTIONS)

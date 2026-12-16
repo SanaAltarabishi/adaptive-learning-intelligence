@@ -19,3 +19,5 @@ class LoadingView extends StatelessWidget {
         ),
       );
 }
+
+

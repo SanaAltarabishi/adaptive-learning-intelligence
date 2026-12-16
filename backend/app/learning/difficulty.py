@@ -1,6 +1,5 @@
 """Question difficulty: calibration from real results and the in-session staircase."""
 
-TIERS = (0.3, 0.5, 0.7)          # what the generator asks for
 MIN_CALIBRATION_ATTEMPTS = 20
 STEP = 0.2
 LOW, HIGH = 0.1, 0.9
@@ -31,3 +30,4 @@ def staircase_target(start_p: float, outcomes: list[bool]) -> float:
         else:
             level, streak = max(LOW, level - STEP), 0
     return round(level, 3)
+

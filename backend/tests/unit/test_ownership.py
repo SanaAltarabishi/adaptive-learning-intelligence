@@ -33,8 +33,11 @@ class DenyAll:
 
 
 class NoCourses(Boom):
-    def owns_course(self, user_id, course_id):
+    def owns_course(self, user_id, course_id):  # used by PlacementService
         return False
+
+    def stage_map_bundle(self, user_id, course_id):  # used by LearningService
+        raise NotFoundError("Course not found")
 
 
 @pytest.fixture()
@@ -83,7 +86,7 @@ def test_foreign_ids_are_404_and_data_is_never_touched(intruder, method, path, k
 
 
 def test_quiz_and_chat_on_a_foreign_stage_are_404(intruder):
-    # these go through the service, whose single choke point is LearningService._stages
+    # these go through the service, whose single choke point is the owner-scoped stage_map_bundle
     class Repo(NoCourses):
         def concept_info(self, concept_id):
             return SimpleNamespace(course_id=ID, name="n", description=None)

@@ -11,8 +11,19 @@ import time
 
 from app.ai.content.question_pipeline import ChunkText, QuestionPipeline
 from app.core.config import get_settings
+from app.learning.lesson_service import extract_objectives
 
 log = logging.getLogger("concept_generator")
+
+
+def plan_for_level(level: float, base_target: int, min_ready: int) -> tuple[float, int]:
+    """(starting difficulty, number of questions) for a stage, from the level-test result.
+    An expert gets fewer and deeper questions, a beginner more and easier ones."""
+    if level >= 0.67:
+        return 0.7, max(min_ready, round(base_target * 0.6))
+    if level >= 0.34:
+        return 0.5, max(min_ready, round(base_target * 0.85))
+    return 0.3, base_target
 
 
 class ConceptGenerator:
@@ -64,9 +75,17 @@ class ConceptGenerator:
         started = time.monotonic()
         last_touch = 0.0
 
+        opened = False
+
         async def on_progress() -> bool:
-            nonlocal last_touch
+            nonlocal last_touch, opened
             now = time.monotonic()
+            if not opened and not topup and not placement_probe:
+                # Open the stage as soon as it has enough questions; the rest keep arriving.
+                if await asyncio.to_thread(self._repo.count_active, concept_id) >= self._min_ready:
+                    opened = True
+                    await asyncio.to_thread(
+                        self._repo.set_concept_status, concept_id, "ready", None)
             if self._jobs is not None and job_id and now - last_touch >= 20:
                 last_touch = now
                 await asyncio.to_thread(self._jobs.touch, job_id)
@@ -74,9 +93,11 @@ class ConceptGenerator:
 
         try:
             # Step 1: Prepare base micro-lesson before questions (no competing Ollama calls)
+            objectives: list[str] = []
             if not topup and not placement_probe and self._lessons is not None:
                 try:
-                    await self._lessons.ensure_base_lesson(concept_id)
+                    lesson = await self._lessons.ensure_base_lesson(concept_id)
+                    objectives = extract_objectives(lesson.content) if lesson else []
                 except (
                     Exception
                 ) as exc:  # noqa: BLE001 - never fail stage if lesson fails
@@ -87,6 +108,17 @@ class ConceptGenerator:
                     last_touch = time.monotonic()
                     await asyncio.to_thread(self._jobs.touch, job_id)
 
+            if not objectives and self._lessons is not None:
+                try:  # top-ups / probes: stay aligned with the lesson the student already has
+                    objectives = await self._lessons.cached_objectives(concept_id)
+                except Exception:  # noqa: BLE001
+                    objectives = []
+            description = info["description"] or ""
+            if objectives:
+                description += (
+                    "\nLearning objectives taught in the lesson (test these):\n"
+                    + "\n".join(f"- {o}" for o in objectives)
+                )
             texts = await asyncio.to_thread(self._repo.concept_chunks, concept_id)
             chunks = [ChunkText(i, t) for i, t in texts]
             if placement_probe:
@@ -100,6 +132,13 @@ class ConceptGenerator:
             else:
                 target = self._target
                 attempts = self._max_attempts
+                level = None
+                if preferred_difficulty is None:
+                    level_of = getattr(self._repo, "placement_level_for_concept", None)
+                    level = await asyncio.to_thread(level_of, concept_id) if level_of else None
+                if level is not None:
+                    preferred_difficulty, target = plan_for_level(
+                        level, self._target, self._min_ready)
 
             extra: dict = {}
             if preferred_difficulty is not None:
@@ -110,7 +149,7 @@ class ConceptGenerator:
             report = await self._pipe.generate_for_concept(
                 concept_id,
                 info["name"],
-                info["description"] or "",
+                description,
                 chunks,
                 target,
                 attempts,
@@ -119,8 +158,16 @@ class ConceptGenerator:
                 **extra,
             )
             have = await asyncio.to_thread(self._repo.count_active, concept_id)
+            log.info(
+                "concept %s (%s): %s valid, %s rejected, %s attempts, %.0fs, stop=%s, rejected_for=%s",
+                info["name"], "level test" if placement_probe else "stage", have,
+                getattr(report, "rejected", 0), getattr(report, "attempts", 0),
+                time.monotonic() - started,
+                getattr(report, "exhaustion_reason", None) or getattr(report, "stop_reason", None),
+                dict(getattr(report, "reasons", {}) or {}),
+            )
         except Exception as exc:  # noqa: BLE001
-            if not topup:
+            if not topup and not opened:  # an opened stage stays usable
                 await asyncio.to_thread(
                     self._repo.set_concept_status,
                     concept_id,

@@ -6,6 +6,7 @@ from psycopg.errors import UniqueViolation
 
 from app.core.errors import ConflictError, NotFoundError
 from app.learning.difficulty import effective_difficulty
+from app.learning.placement import MIN_STAGES_FOR_PLACEMENT
 
 
 @dataclass
@@ -33,157 +34,184 @@ class LearningRepo:
     def __init__(self, pool) -> None:
         self._pool = pool
 
+    _STAGE_MAP_SQL = """
+        with own as (
+            select id, title, language, status from courses
+            where id = %(cid)s and owner_id = %(uid)s
+        )
+        select
+          (select jsonb_build_object('id', o.id::text, 'title', o.title,
+                                     'language', o.language, 'status', o.status)
+             from own o) as course,
+          coalesce((select jsonb_agg(jsonb_build_object(
+                      'id', k.id::text, 'name', k.name, 'description', k.description,
+                      'order_index', k.order_index, 'content_status', k.content_status)
+                    order by k.order_index, k.name)
+                    from concepts k join own o on o.id = k.course_id), '[]'::jsonb) as concepts,
+          coalesce((select jsonb_agg(jsonb_build_object(
+                      'cid', p.concept_id::text, 'pid', p.prerequisite_id::text))
+                    from concept_prerequisites p
+                    join concepts k on k.id = p.concept_id
+                    join own o on o.id = k.course_id), '[]'::jsonb) as edges,
+          coalesce((select jsonb_agg(jsonb_build_object(
+                      'cid', m.concept_id::text, 'p_known', m.p_known,
+                      'attempts', m.attempts, 'is_mastered', m.mastered_at is not null))
+                    from student_mastery m
+                    join concepts k on k.id = m.concept_id
+                    join own o on o.id = k.course_id
+                    where m.user_id = %(uid)s), '[]'::jsonb) as mastery,
+          coalesce((select jsonb_agg(jsonb_build_object('cid', t.cid, 'n', t.n))
+                    from (select q.concept_id::text as cid, count(*) as n
+                          from questions q
+                          join concepts k on k.id = q.concept_id
+                          join own o on o.id = k.course_id
+                          where q.status = 'active' group by q.concept_id) t),
+                   '[]'::jsonb) as question_counts,
+          coalesce((select jsonb_agg(r.concept_id::text order by r.due_at)
+                    from review_state r
+                    join concepts k on k.id = r.concept_id
+                    join own o on o.id = k.course_id
+                    where r.user_id = %(uid)s and r.due_at <= now()), '[]'::jsonb) as due,
+          (exists (select 1 from placement_sessions ps join own o on o.id = ps.course_id
+                   where ps.user_id = %(uid)s and ps.status = 'active')
+           or ((select count(*) from concepts k join own o on o.id = k.course_id) >= {min_stages}
+               and not exists (select 1 from placement_sessions ps join own o on o.id = ps.course_id
+                               where ps.user_id = %(uid)s)
+               and not exists (select 1 from student_mastery m
+                               join concepts k on k.id = m.concept_id
+                               join own o on o.id = k.course_id
+                               where m.user_id = %(uid)s))
+          ) as placement_pending
+    """.replace("{min_stages}", str(MIN_STAGES_FOR_PLACEMENT))
+
     def stage_map_bundle(self, user_id: str, course_id: str) -> dict:
+        """Everything the stage map needs in ONE round trip (was seven). Every sub-select is
+        scoped through the `own` CTE, so a course the user does not own yields nothing."""
         with self._pool.connection() as c:
-            course = c.execute(
-                "select id::text as id, title, language, status "
-                "from courses where id=%s and owner_id=%s",
-                (course_id, user_id),
-            ).fetchone()
-            if not course:
-                raise NotFoundError("Course not found")
-
-            concepts = c.execute(
-                "select id::text as id, name, description, order_index, content_status "
-                "from concepts where course_id=%s order by order_index, name",
-                (course_id,),
-            ).fetchall()
-
-            edges = c.execute(
-                "select p.concept_id::text as cid, p.prerequisite_id::text as pid "
-                "from concept_prerequisites p join concepts k on k.id = p.concept_id "
-                "where k.course_id=%s",
-                (course_id,),
-            ).fetchall()
-
-            mastery_rows = c.execute(
-                "select m.concept_id::text as cid, m.p_known, m.attempts, "
-                "(m.mastered_at is not null) as is_mastered "
-                "from student_mastery m join concepts k on k.id = m.concept_id "
-                "where m.user_id=%s and k.course_id=%s",
-                (user_id, course_id),
-            ).fetchall()
-
-            count_rows = c.execute(
-                "select q.concept_id::text as cid, count(*) as n "
-                "from questions q join concepts k on k.id=q.concept_id "
-                "where k.course_id=%s and q.status='active' group by q.concept_id",
-                (course_id,),
-            ).fetchall()
-
-            due_rows = c.execute(
-                "select r.concept_id::text as cid from review_state r "
-                "join concepts k on k.id=r.concept_id "
-                "where r.user_id=%s and k.course_id=%s and r.due_at <= now() order by r.due_at",
-                (user_id, course_id),
-            ).fetchall()
-
-            active_placement = (
-                c.execute(
-                    "select 1 from placement_sessions where user_id=%s and course_id=%s "
-                    "and status='active' limit 1",
-                    (user_id, course_id),
-                ).fetchone()
-                is not None
-            )
-
+            row = c.execute(self._STAGE_MAP_SQL, {"cid": course_id, "uid": user_id}).fetchone()
+        if not row or not row["course"]:
+            raise NotFoundError("Course not found")
+        concepts = row["concepts"]
         prereqs: dict[str, list[str]] = {r["id"]: [] for r in concepts}
-        for e in edges:
+        for e in row["edges"]:
             prereqs.setdefault(e["cid"], []).append(e["pid"])
-
-        mastery: dict[str, tuple[float, int]] = {}
-        mastered: set[str] = set()
-        for m in mastery_rows:
-            mastery[m["cid"]] = (float(m["p_known"]), int(m["attempts"]))
-            if m["is_mastered"]:
-                mastered.add(m["cid"])
-
+        mastery = {m["cid"]: (float(m["p_known"]), int(m["attempts"])) for m in row["mastery"]}
+        mastered = {m["cid"] for m in row["mastery"] if m["is_mastered"]}
         return {
-            "course": dict(course),
-            "concepts": [dict(r) for r in concepts],
+            "course": dict(row["course"]),
+            "concepts": concepts,
             "prerequisites": prereqs,
             "mastery": mastery,
             "mastered": mastered,
-            "question_counts": {r["cid"]: int(r["n"]) for r in count_rows},
-            "due": [r["cid"] for r in due_rows],
-            "has_active_placement": active_placement,
+            "question_counts": {r["cid"]: int(r["n"]) for r in row["question_counts"]},
+            "due": list(row["due"]),
+            "placement_pending": bool(row["placement_pending"]),
+        }
+
+    _LESSON_CTX_SQL = """
+        with k as (
+            select k.id, k.course_id, k.name, k.description
+            from concepts k join courses co on co.id = k.course_id
+            where k.id = %(kid)s and co.owner_id = %(uid)s
+        )
+        select
+          (select jsonb_build_object('id', k.id::text, 'course_id', k.course_id::text,
+                                     'name', k.name, 'description', k.description) from k) as concept,
+          coalesce((select jsonb_agg(c.id::text order by c.order_index, c.name)
+                    from concepts c join k on c.course_id = k.course_id), '[]'::jsonb) as concept_order,
+          coalesce((select jsonb_agg(jsonb_build_object(
+                      'cid', p.concept_id::text, 'pid', p.prerequisite_id::text))
+                    from concept_prerequisites p
+                    join concepts c on c.id = p.concept_id
+                    join k on c.course_id = k.course_id), '[]'::jsonb) as edges,
+          coalesce((select jsonb_agg(jsonb_build_object(
+                      'cid', m.concept_id::text, 'p_known', m.p_known,
+                      'attempts', m.attempts, 'is_mastered', m.mastered_at is not null))
+                    from student_mastery m
+                    join concepts c on c.id = m.concept_id
+                    join k on c.course_id = k.course_id
+                    where m.user_id = %(uid)s), '[]'::jsonb) as mastery,
+          coalesce((select jsonb_agg(jsonb_build_object('cid', t.cid, 'n', t.n))
+                    from (select q.concept_id::text as cid, count(*) as n
+                          from questions q
+                          join concepts c on c.id = q.concept_id
+                          join k on c.course_id = k.course_id
+                          where q.status = 'active' group by q.concept_id) t),
+                   '[]'::jsonb) as question_counts,
+          exists (select 1 from review_state r join k on r.concept_id = k.id
+                  where r.user_id = %(uid)s and r.due_at <= now()) as due_review,
+          coalesce((select jsonb_agg(jsonb_build_object(
+                      'mode', l.mode, 'title', l.title, 'content', l.content,
+                      'sources', l.sources, 'quality', l.quality))
+                    from concept_lessons l join k on l.concept_id = k.id
+                    where l.user_id = %(uid)s), '[]'::jsonb) as lessons,
+          exists (select 1 from jobs j join k on j.payload->>'concept_id' = k.id::text
+                  where j.status in ('queued', 'running')
+                    and j.kind in ('generate_concept', 'generate_lesson')) as job_running
+    """
+
+    _NEXT_Q_SQL = """
+        with s as (
+            select * from quiz_sessions where id = %(sid)s and user_id = %(uid)s
+        )
+        select
+          (select jsonb_build_object('id', s.id::text, 'user_id', s.user_id::text,
+                    'concept_id', s.concept_id::text, 'status', s.status, 'attempts', s.attempts,
+                    'correct', s.correct, 'kind', s.kind, 'start_p', s.start_p, 'stars', s.stars)
+             from s) as session,
+          coalesce((select jsonb_agg(jsonb_build_object('q', a.question_id::text,
+                                                         'correct', a.correct)
+                                     order by a.created_at)
+                    from attempts a join s on a.session_id = s.id), '[]'::jsonb) as attempts,
+          coalesce((select jsonb_agg(to_jsonb(q)) from questions q
+                    join s on q.concept_id = s.concept_id where q.status = 'active'),
+                   '[]'::jsonb) as questions,
+          coalesce((select jsonb_agg(distinct a.question_id::text)
+                    from attempts a
+                    join questions k on k.id = a.question_id
+                    join s on k.concept_id = s.concept_id
+                    where a.user_id = %(uid)s), '[]'::jsonb) as seen
+    """
+
+    def next_question_context(self, user_id: str, session_id: str) -> dict:
+        """Everything needed to pick the next question in ONE round trip (was five)."""
+        with self._pool.connection() as c:
+            row = c.execute(self._NEXT_Q_SQL, {"sid": session_id, "uid": user_id}).fetchone()
+        sess = row["session"] if row else None
+        if not sess:
+            raise NotFoundError("Quiz session not found")
+        if sess["status"] != "active":
+            raise ConflictError("Quiz session already finished")
+        return {
+            "session": sess,
+            "asked": {a["q"] for a in row["attempts"]},
+            "outcomes": [bool(a["correct"]) for a in row["attempts"]],
+            "questions": [self._row(q) for q in row["questions"]],
+            "seen": set(row["seen"]),
         }
 
     def lesson_context_bundle(self, user_id: str, concept_id: str) -> dict:
+        """Everything the lesson screen needs in ONE round trip (was eight), ownership-scoped."""
         with self._pool.connection() as c:
-            concept = c.execute(
-                "select k.id::text as id, k.course_id::text as course_id, k.name, k.description "
-                "from concepts k join courses co on co.id=k.course_id "
-                "where k.id=%s and co.owner_id=%s",
-                (concept_id, user_id),
-            ).fetchone()
-            if not concept:
-                raise NotFoundError("Stage not found")
-            course_id = concept["course_id"]
-
-            concepts = c.execute(
-                "select id::text as id from concepts where course_id=%s order by order_index, name",
-                (course_id,),
-            ).fetchall()
-            edges = c.execute(
-                "select p.concept_id::text as cid, p.prerequisite_id::text as pid "
-                "from concept_prerequisites p join concepts k on k.id = p.concept_id "
-                "where k.course_id=%s",
-                (course_id,),
-            ).fetchall()
-            mastery_rows = c.execute(
-                "select m.concept_id::text as cid, m.p_known, m.attempts, "
-                "(m.mastered_at is not null) as is_mastered "
-                "from student_mastery m join concepts k on k.id = m.concept_id "
-                "where m.user_id=%s and k.course_id=%s",
-                (user_id, course_id),
-            ).fetchall()
-            count_rows = c.execute(
-                "select q.concept_id::text as cid, count(*) as n "
-                "from questions q join concepts k on k.id=q.concept_id "
-                "where k.course_id=%s and q.status='active' group by q.concept_id",
-                (course_id,),
-            ).fetchall()
-            due_row = c.execute(
-                "select 1 from review_state where user_id=%s and concept_id=%s and due_at <= now()",
-                (user_id, concept_id),
-            ).fetchone()
-            lessons = c.execute(
-                "select mode, title, content, sources from concept_lessons "
-                "where user_id=%s and concept_id=%s",
-                (user_id, concept_id),
-            ).fetchall()
-            job_running = (
-                c.execute(
-                    "select 1 from jobs where status in ('queued','running') "
-                    "and kind='generate_concept' and payload->>'concept_id'=%s limit 1",
-                    (concept_id,),
-                ).fetchone()
-                is not None
-            )
-
-        prereqs: dict[str, list[str]] = {r["id"]: [] for r in concepts}
-        for e in edges:
+            row = c.execute(self._LESSON_CTX_SQL, {"kid": concept_id, "uid": user_id}).fetchone()
+        if not row or not row["concept"]:
+            raise NotFoundError("Stage not found")
+        concept = row["concept"]
+        order = row["concept_order"]
+        prereqs: dict[str, list[str]] = {cid: [] for cid in order}
+        for e in row["edges"]:
             prereqs.setdefault(e["cid"], []).append(e["pid"])
-        mastery: dict[str, tuple[float, int]] = {}
-        mastered: set[str] = set()
-        for m in mastery_rows:
-            mastery[m["cid"]] = (float(m["p_known"]), int(m["attempts"]))
-            if m["is_mastered"]:
-                mastered.add(m["cid"])
-
         return {
             "concept": ConceptInfo(
-                concept["id"], course_id, concept["name"], concept["description"]
-            ),
-            "concept_order": [r["id"] for r in concepts],
+                concept["id"], concept["course_id"], concept["name"], concept["description"]),
+            "concept_order": order,
             "prerequisites": prereqs,
-            "mastery": mastery,
-            "mastered": mastered,
-            "question_counts": {r["cid"]: int(r["n"]) for r in count_rows},
-            "due_review": due_row is not None,
-            "lessons_by_mode": {row["mode"]: dict(row) for row in lessons},
-            "job_running": job_running,
+            "mastery": {m["cid"]: (float(m["p_known"]), int(m["attempts"])) for m in row["mastery"]},
+            "mastered": {m["cid"] for m in row["mastery"] if m["is_mastered"]},
+            "question_counts": {r["cid"]: int(r["n"]) for r in row["question_counts"]},
+            "due_review": bool(row["due_review"]),
+            "lessons_by_mode": {l["mode"]: l for l in row["lessons"]},
+            "job_running": bool(row["job_running"]),
         }
 
     def profile_bundle(self, user_id: str, course_id: str, limit: int = 50) -> dict:
@@ -246,46 +274,34 @@ class LearningRepo:
                 raise NotFoundError("Question not found")
             q = self._row(q_row)
 
-            asked_rows = c.execute(
-                "select question_id::text as q from attempts where session_id=%s",
-                (session_id,),
-            ).fetchall()
-            seen_rows = c.execute(
-                "select distinct a.question_id::text as q from attempts a "
-                "join questions k on k.id=a.question_id "
-                "where a.user_id=%s and k.concept_id=%s",
-                (user_id, q.concept_id),
-            ).fetchall()
-            mastery_row = c.execute(
-                "select p_known from student_mastery where user_id=%s and concept_id=%s",
-                (user_id, q.concept_id),
+            rest = c.execute(
+                "select "
+                "coalesce((select jsonb_agg(question_id::text) from attempts "
+                "          where session_id=%(sid)s), '[]'::jsonb) as asked, "
+                "coalesce((select jsonb_agg(distinct a.question_id::text) from attempts a "
+                "          join questions k on k.id=a.question_id "
+                "          where a.user_id=%(uid)s and k.concept_id=%(cid)s), '[]'::jsonb) as seen, "
+                "(select p_known from student_mastery "
+                " where user_id=%(uid)s and concept_id=%(cid)s) as prior, "
+                "(select count(*) from questions "
+                " where concept_id=%(cid)s and status='active') as active_count, "
+                "(select jsonb_build_object('easiness', easiness, 'interval_days', interval_days, "
+                "        'repetitions', repetitions) from review_state "
+                " where user_id=%(uid)s and concept_id=%(cid)s) as review",
+                {"sid": session_id, "uid": user_id, "cid": q.concept_id},
             ).fetchone()
-            active_cnt = int(
-                c.execute(
-                    "select count(*) as n from questions where concept_id=%s and status='active'",
-                    (q.concept_id,),
-                ).fetchone()["n"]
-            )
-            rev_row = c.execute(
-                "select easiness, interval_days, repetitions from review_state "
-                "where user_id=%s and concept_id=%s",
-                (user_id, q.concept_id),
-            ).fetchone()
+        rev = rest["review"]
 
         return {
             "session": dict(sess),
             "question": q,
-            "asked": {r["q"] for r in asked_rows},
-            "seen": {r["q"] for r in seen_rows},
-            "prior": float(mastery_row["p_known"]) if mastery_row else None,
-            "active_count": active_cnt,
+            "asked": set(rest["asked"]),
+            "seen": set(rest["seen"]),
+            "prior": float(rest["prior"]) if rest["prior"] is not None else None,
+            "active_count": int(rest["active_count"]),
             "review": (
-                (
-                    float(rev_row["easiness"]),
-                    int(rev_row["interval_days"]),
-                    int(rev_row["repetitions"]),
-                )
-                if rev_row
+                (float(rev["easiness"]), int(rev["interval_days"]), int(rev["repetitions"]))
+                if rev
                 else None
             ),
         }
@@ -368,15 +384,6 @@ class LearningRepo:
             graph[str(e["concept_id"])].append(str(e["prerequisite_id"]))
         return graph
 
-    def active_question_counts(self, course_id: str) -> dict[str, int]:
-        with self._pool.connection() as c:
-            rows = c.execute(
-                "select q.concept_id::text as cid, count(*) as n from questions q "
-                "join concepts k on k.id=q.concept_id where k.course_id=%s and q.status='active' "
-                "group by q.concept_id",
-                (course_id,),
-            ).fetchall()
-        return {r["cid"]: int(r["n"]) for r in rows}
 
     def list_courses(self, owner_id: str) -> list[dict]:
         with self._pool.connection() as c:
@@ -445,45 +452,27 @@ class LearningRepo:
                 (user_id, concept_id),
             )
 
-    def seen_question_ids(self, user_id: str, concept_id: str) -> set[str]:
+
+    def placement_estimate(self, user_id: str, concept_id: str) -> tuple[float, float] | None:
+        """(score, p_init) the student's finished level test gave THIS concept, None if none."""
+        with self._pool.connection() as c:
+            r = c.execute(
+                "select score, p_init from placement_concept_results "
+                "where user_id=%s and concept_id=%s",
+                (user_id, concept_id),
+            ).fetchone()
+        return (float(r["score"]), float(r["p_init"])) if r else None
+
+    def questions_by_ids(self, question_ids: list[str]) -> list[QuestionRow]:
+        """Active questions among the ids, in ONE query (a quarantined one is simply missing)."""
+        if not question_ids:
+            return []
         with self._pool.connection() as c:
             rows = c.execute(
-                "select distinct a.question_id::text as q from attempts a "
-                "join questions k on k.id=a.question_id "
-                "where a.user_id=%s and k.concept_id=%s",
-                (user_id, concept_id),
+                "select * from questions where id = any(%s::uuid[]) and status='active'",
+                (question_ids,),
             ).fetchall()
-        return {r["q"] for r in rows}
-
-    def apply_placement(
-        self, user_id: str, priors: dict[str, float], placed_out: set[str]
-    ) -> None:
-        with self._pool.connection() as c:
-            with c.transaction():
-                for cid, p in priors.items():
-                    if cid in placed_out:
-                        c.execute(
-                            "insert into student_mastery (user_id, concept_id, p_known, attempts,"
-                            " updated_at, mastered_at, placed_out) values (%s,%s,%s,0,now(),now(),true)"
-                            " on conflict (user_id, concept_id) do update set p_known=excluded.p_known,"
-                            " mastered_at=coalesce(student_mastery.mastered_at, now()),"
-                            " placed_out=true, updated_at=now() where student_mastery.attempts=0",
-                            (user_id, cid, p),
-                        )
-                        c.execute(
-                            "insert into review_state (user_id, concept_id, easiness, interval_days,"
-                            " repetitions, due_at) values (%s,%s,2.5,7,1, now() + interval '7 days')"
-                            " on conflict (user_id, concept_id) do nothing",
-                            (user_id, cid),
-                        )
-                    else:
-                        c.execute(
-                            "insert into student_mastery (user_id, concept_id, p_known, attempts,"
-                            " updated_at) values (%s,%s,%s,0,now()) on conflict (user_id, concept_id)"
-                            " do update set p_known=excluded.p_known, updated_at=now()"
-                            " where student_mastery.attempts=0",
-                            (user_id, cid, p),
-                        )
+        return [self._row(r) for r in rows]
 
     def has_progress(self, user_id: str, course_id: str) -> bool:
         with self._pool.connection() as c:
@@ -496,37 +485,6 @@ class LearningRepo:
                 is not None
             )
 
-    def get_mastery(self, user_id: str, concept_id: str) -> float | None:
-        with self._pool.connection() as c:
-            r = c.execute(
-                "select p_known from student_mastery where user_id=%s and concept_id=%s",
-                (user_id, concept_id),
-            ).fetchone()
-        return float(r["p_known"]) if r else None
-
-    def get_review(
-        self, user_id: str, concept_id: str
-    ) -> tuple[float, int, int] | None:
-        with self._pool.connection() as c:
-            r = c.execute(
-                "select easiness, interval_days, repetitions from review_state "
-                "where user_id=%s and concept_id=%s",
-                (user_id, concept_id),
-            ).fetchone()
-        return (
-            (float(r["easiness"]), int(r["interval_days"]), int(r["repetitions"]))
-            if r
-            else None
-        )
-
-    def due_concepts(self, user_id: str, course_id: str) -> list[str]:
-        with self._pool.connection() as c:
-            rows = c.execute(
-                "select r.concept_id from review_state r join concepts k on k.id=r.concept_id "
-                "where r.user_id=%s and k.course_id=%s and r.due_at <= now() order by r.due_at",
-                (user_id, course_id),
-            ).fetchall()
-        return [str(r["concept_id"]) for r in rows]
 
     def recent_mistakes(
         self, user_id: str, concept_id: str, limit: int = 5
@@ -607,29 +565,11 @@ class LearningRepo:
         except UniqueViolation as exc:
             raise ConflictError("Question already answered in this session") from exc
 
-    def save_review(
-        self,
-        user_id: str,
-        concept_id: str,
-        easiness: float,
-        interval: int,
-        reps: int,
-        due_at: datetime,
-    ) -> None:
-        with self._pool.connection() as c:
-            c.execute(
-                "insert into review_state (user_id, concept_id, easiness, interval_days, "
-                "repetitions, due_at) values (%s,%s,%s,%s,%s,%s) "
-                "on conflict (user_id, concept_id) do update set easiness=excluded.easiness, "
-                "interval_days=excluded.interval_days, repetitions=excluded.repetitions, "
-                "due_at=excluded.due_at",
-                (user_id, concept_id, easiness, interval, reps, due_at),
-            )
 
     def get_lesson(self, user_id: str, concept_id: str, mode: str) -> dict | None:
         with self._pool.connection() as c:
             r = c.execute(
-                "select title, mode, content, sources from concept_lessons "
+                "select title, mode, content, sources, quality from concept_lessons "
                 "where user_id=%s and concept_id=%s and mode=%s",
                 (user_id, concept_id, mode),
             ).fetchone()
@@ -643,14 +583,16 @@ class LearningRepo:
         title: str,
         content: str,
         sources: list[dict],
+        quality: str = "structured",
     ) -> None:
         with self._pool.connection() as c:
             c.execute(
-                "insert into concept_lessons (user_id, concept_id, mode, title, content, sources) "
-                "values (%s,%s,%s,%s,%s,%s::jsonb) "
+                "insert into concept_lessons (user_id, concept_id, mode, title, content, sources, "
+                "quality) values (%s,%s,%s,%s,%s,%s::jsonb,%s) "
                 "on conflict (user_id, concept_id, mode) do update set "
-                "title=excluded.title, content=excluded.content, sources=excluded.sources",
-                (user_id, concept_id, mode, title, content, json.dumps(sources)),
+                "title=excluded.title, content=excluded.content, sources=excluded.sources, "
+                "quality=excluded.quality",
+                (user_id, concept_id, mode, title, content, json.dumps(sources), quality),
             )
 
     @staticmethod
@@ -703,16 +645,6 @@ class LearningRepo:
             ).fetchall()
         return [self._row(r) for r in rows]
 
-    def active_question_count(self, concept_id: str) -> int:
-        with self._pool.connection() as c:
-            r = c.execute(
-                "select count(*) as n from questions where concept_id=%s and status='active'",
-                (concept_id,),
-            ).fetchone()
-        return int(r["n"])
-
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
-
-

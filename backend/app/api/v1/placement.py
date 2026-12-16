@@ -4,10 +4,10 @@ from app.api.deps import get_placement
 from app.core.security import CurrentUser, current_user
 from app.learning.placement_service import PlacementService
 from app.schemas.placement import (
-    PlacementAnswerIn,
-    PlacementAnswerOut,
-    PlacementNextOut,
+    PlacementResultOut,
     PlacementStatusOut,
+    PlacementSubmitIn,
+    PlacementTestOut,
 )
 
 router = APIRouter(tags=["placement"])
@@ -32,14 +32,14 @@ def skip(course_id: str, user: CurrentUser = Depends(current_user),
     return PlacementStatusOut(**svc.status(user.id, course_id))
 
 
-@router.get("/placement/{session_id}/next", response_model=PlacementNextOut)
-def next_question(session_id: str, user: CurrentUser = Depends(current_user),
-                  svc: PlacementService = Depends(get_placement)) -> PlacementNextOut:
-    return PlacementNextOut(**svc.next(user.id, session_id))
+@router.get("/placement/{session_id}/test", response_model=PlacementTestOut)
+def test(session_id: str, user: CurrentUser = Depends(current_user),
+         svc: PlacementService = Depends(get_placement)) -> PlacementTestOut:
+    return PlacementTestOut(**svc.test(user.id, session_id))
 
 
-@router.post("/placement/{session_id}/answer", response_model=PlacementAnswerOut)
-def answer(session_id: str, body: PlacementAnswerIn, user: CurrentUser = Depends(current_user),
-           svc: PlacementService = Depends(get_placement)) -> PlacementAnswerOut:
-    return PlacementAnswerOut(**svc.answer(user.id, session_id, body.question_id,
-                                           body.selected_index))
+@router.post("/placement/{session_id}/submit", response_model=PlacementResultOut)
+def submit(session_id: str, body: PlacementSubmitIn, user: CurrentUser = Depends(current_user),
+           svc: PlacementService = Depends(get_placement)) -> PlacementResultOut:
+    return PlacementResultOut(**svc.submit(
+        user.id, session_id, [a.model_dump() for a in body.answers]))

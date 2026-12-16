@@ -11,7 +11,7 @@ class Settings(BaseSettings):
 
     app_env: str = "development"
     log_level: str = "INFO"
-    cors_origins: str = "http://localhost:3000"
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     max_upload_mb: int = 25
     max_courses_per_user: int = 10
     max_documents_per_course: int = 30
@@ -20,6 +20,12 @@ class Settings(BaseSettings):
     database_url: str = ""
     supabase_url: str = ""
     supabase_jwt_secret: str = ""
+    # LISTEN/NOTIFY needs a session-mode or direct connection (not the transaction pooler).
+    # Empty = reuse DATABASE_URL.
+    database_listen_url: str = ""
+    preload_models: bool = True
+    stage_events_max_seconds: int = 600
+    stage_events_keepalive_seconds: int = 20
 
     llm_provider: str = "ollama"
     ollama_base_url: str = "http://localhost:11434"
@@ -33,6 +39,7 @@ class Settings(BaseSettings):
 
     embedding_model: str = "intfloat/multilingual-e5-small"
     embedding_dim: int = 384
+    embedding_threads: int = 0  # 0 = half of the CPU cores
     rerank_enabled: bool = False
     rerank_model: str = "BAAI/bge-reranker-v2-m3"
 
@@ -45,6 +52,11 @@ class Settings(BaseSettings):
     retrieval_candidates: int = 30
     retrieval_top_k: int = 6
     context_max_chars: int = 6000
+    # Passages given to the lesson writer: same material the quiz is generated from.
+    lesson_context_chars: int = 7000
+    lesson_min_grounding: float = (
+        0.35  # share of lesson words that must appear in the passages
+    )
     rag_ingestion_debug: bool = False
 
     rag_min_term_coverage: float = 0.35
@@ -62,13 +74,11 @@ class Settings(BaseSettings):
     min_questions_per_stage: int = 5
     study_plan_max_revisions_per_day: int = 12
 
-    placement_prefetch: bool = True
-    placement_min_correct_to_place_out: int = 2
     placement_probe_target: int = 2
     placement_probe_max_attempts: int = 4
-    question_batch_size: int = 3
+    question_batch_size: int = 4  # 8 questions = 2 model calls (+2 checks) instead of 3+3
 
-    max_concepts_per_course: int = 30
+    max_concepts_per_course: int = 20  # fewer stages = shorter wait, clearer path
     target_questions_per_concept: int = 8
     max_questions_per_fact: int = 1
     max_generation_attempts_per_concept: int = 24
@@ -81,6 +91,7 @@ class Settings(BaseSettings):
     option_max_similarity: float = 0.97
     quote_min_chars: int = 20
     link_min_similarity: float = 0.0
+    concept_min_chunks: int = 2  # every stage gets at least this many source chunks
     report_quarantine_threshold: int = 1
 
     lazy_generation: bool = True

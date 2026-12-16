@@ -16,3 +16,5 @@ class AppProviderObserver extends ProviderObserver {
     AppLog.e('Provider', '$name failed: $error', stackTrace: stackTrace);
   }
 }
+
+

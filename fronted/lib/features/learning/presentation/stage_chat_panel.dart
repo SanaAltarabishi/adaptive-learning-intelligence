@@ -7,12 +7,21 @@ import '../../../core/widgets/rich_message.dart';
 import '../application/chat_controller.dart';
 import '../domain/models.dart';
 
-/// Tutor conversation. This is a StatefulWidget only because it owns a text controller
-/// and a scroll controller (lifecycle); there is no setState: all state is in [ChatController].
 class StageChatPanel extends ConsumerStatefulWidget {
-  const StageChatPanel({super.key, required this.conceptId});
+  const StageChatPanel({
+    super.key,
+    required this.conceptId,
+    this.activeQuestionId,
+    this.lastQuestionId,
+    this.lastSelectedIndex,
+    this.bannerText,
+  });
 
   final String conceptId;
+  final String? activeQuestionId;
+  final String? lastQuestionId;
+  final int? lastSelectedIndex;
+  final String? bannerText;
 
   @override
   ConsumerState<StageChatPanel> createState() => _StageChatPanelState();
@@ -32,17 +41,29 @@ class _StageChatPanelState extends ConsumerState<StageChatPanel> {
   void _send(String text) {
     if (text.trim().isEmpty) return;
     _input.clear();
-    ref.read(chatControllerProvider(widget.conceptId).notifier).send(text);
+    ref.read(chatControllerProvider(widget.conceptId).notifier).send(
+          text,
+          activeQuestionId: widget.activeQuestionId,
+          lastQuestionId: widget.lastQuestionId,
+          lastSelectedIndex: widget.lastSelectedIndex,
+        );
   }
 
-  void _scrollToEnd() {
+  bool get _nearBottom =>
+      !_scroll.hasClients || _scroll.position.maxScrollExtent - _scroll.offset < 96;
+
+  /// Follows new content only while the student is already at the bottom, so reading earlier
+  /// messages is never interrupted. Streaming growth jumps (no animation queue-up).
+  void _scrollToEnd({required bool animate}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
-      _scroll.animateTo(
-        _scroll.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOut,
-      );
+      final end = _scroll.position.maxScrollExtent;
+      if (animate) {
+        _scroll.animateTo(end,
+            duration: const Duration(milliseconds: 220), curve: Curves.easeOut);
+      } else {
+        _scroll.jumpTo(end);
+      }
     });
   }
 
@@ -50,15 +71,32 @@ class _StageChatPanelState extends ConsumerState<StageChatPanel> {
   Widget build(BuildContext context) {
     final provider = chatControllerProvider(widget.conceptId);
     ref.listen<ChatState>(provider, (previous, next) {
-      if (previous?.messages.length != next.messages.length ||
-          previous?.sending != next.sending) {
-        _scrollToEnd();
+      final grew = previous?.messages.length != next.messages.length;
+      final lastIsUser = next.messages.isNotEmpty && next.messages.last.isUser;
+      if (grew && lastIsUser) {
+        _scrollToEnd(animate: true); // the student's own message: always follow
+      } else if (_nearBottom && (grew || next.streaming || previous?.sending != next.sending)) {
+        _scrollToEnd(animate: !next.streaming);
       }
     });
     final chat = ref.watch(provider);
 
     return Column(
       children: [
+        if (widget.bannerText != null)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.xs),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.xs),
+            decoration: BoxDecoration(
+              color: AppColors.primarySoft,
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+            ),
+            child: Text(
+              widget.bannerText!,
+              style: const TextStyle(fontSize: 12, color: AppColors.primary),
+            ),
+          ),
         Expanded(
           child: chat.messages.isEmpty
               ? _EmptyChat(onSuggestion: _send)
@@ -68,10 +106,20 @@ class _StageChatPanelState extends ConsumerState<StageChatPanel> {
                     horizontal: AppSpacing.lg,
                     vertical: AppSpacing.sm,
                   ),
-                  itemCount: chat.messages.length + (chat.sending ? 1 : 0),
+                  itemCount: chat.messages.length + (chat.sending && !chat.streaming ? 1 : 0),
                   itemBuilder: (_, index) => index == chat.messages.length
                       ? const _TypingBubble()
-                      : _Bubble(message: chat.messages[index]),
+                      : RepaintBoundary(
+                          child: _Bubble(
+                            key: ValueKey('${index}_${chat.messages[index].isStreaming}'),
+                            message: chat.messages[index],
+                            onRetry: chat.messages[index].isError &&
+                                    index == chat.messages.length - 1 &&
+                                    !chat.sending
+                                ? () => ref.read(provider.notifier).retry()
+                                : null,
+                          ),
+                        ),
                 ),
         ),
         Padding(
@@ -95,10 +143,17 @@ class _StageChatPanelState extends ConsumerState<StageChatPanel> {
                 ),
               ),
               const SizedBox(width: AppSpacing.sm),
-              IconButton.filled(
-                onPressed: chat.sending ? null : () => _send(_input.text),
-                icon: const Icon(Icons.arrow_upward_rounded),
-              ),
+              if (chat.sending)
+                IconButton.filledTonal(
+                  tooltip: AppStrings.chatStop,
+                  onPressed: () => ref.read(provider.notifier).stop(),
+                  icon: const Icon(Icons.stop_rounded),
+                )
+              else
+                IconButton.filled(
+                  onPressed: () => _send(_input.text),
+                  icon: const Icon(Icons.arrow_upward_rounded),
+                ),
             ],
           ),
         ),
@@ -151,9 +206,10 @@ class _EmptyChat extends StatelessWidget {
 }
 
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.message});
+  const _Bubble({super.key, required this.message, this.onRetry});
 
   final ChatMessage message;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -181,7 +237,17 @@ class _Bubble extends StatelessWidget {
           children: [
             mine
                 ? SelectableText(message.content, style: TextStyle(color: foreground))
-                : RichMessage(message.content, style: TextStyle(color: foreground)),
+                : RichMessage(
+                    message.content,
+                    style: TextStyle(color: foreground),
+                    selectable: !message.isStreaming, // plain Text is cheaper while tokens arrive
+                  ),
+            if (onRetry != null)
+              TextButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh_rounded, size: 18),
+                label: const Text(AppStrings.chatRetry),
+              ),
             if (message.sources.isNotEmpty) ...[
               const SizedBox(height: AppSpacing.sm),
               Wrap(
@@ -247,3 +313,4 @@ class _TypingBubble extends StatelessWidget {
         ),
       );
 }
+

@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import Any
+from typing import Any, AsyncGenerator
 
 import httpx
 
@@ -41,6 +41,36 @@ class OllamaProvider(LLMProvider):
             log.exception("Ollama request failed")
             raise LLMUnavailableError("LLM service is unavailable") from exc
 
+    async def _post_chat_stream(self, payload: dict[str, Any]) -> AsyncGenerator[str, None]:
+        self.last_stats = {}
+        try:
+            async with self._client.stream("POST", f"{self._url}/api/chat", json=payload) as r:
+                r.raise_for_status()
+                async for line in r.aiter_lines():
+                    if not line:
+                        continue
+                    data = json.loads(line)
+                    if data.get("error"):
+                        raise ValueError("Ollama reported an error while streaming")
+                    if "message" in data and "content" in data["message"]:
+                        yield data["message"]["content"]
+                    if data.get("done"):
+                        self.last_stats = {
+                            key: data[key]
+                            for key in (
+                                "total_duration",
+                                "load_duration",
+                                "prompt_eval_count",
+                                "eval_count",
+                                "eval_duration",
+                            )
+                            if key in data
+                        }
+                        break
+        except (httpx.HTTPError, KeyError, ValueError, json.JSONDecodeError) as exc:
+            log.exception("Ollama streaming request failed")
+            raise LLMUnavailableError("LLM service is unavailable") from exc
+
     def _options(self, max_tokens: int | None) -> dict[str, Any]:
         opts: dict[str, Any] = {"temperature": self._temperature, "num_ctx": self._num_ctx}
         if max_tokens:
@@ -50,7 +80,7 @@ class OllamaProvider(LLMProvider):
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def generate(self, system: str, user: str, json_mode: bool = False,
+    async def generate(self, system: str, user: str, json_mode: bool | dict = False,
                        max_tokens: int | None = None) -> str:
         payload: dict[str, Any] = {
             "model": self._model,
@@ -62,8 +92,8 @@ class OllamaProvider(LLMProvider):
             "options": self._options(max_tokens),
             "keep_alive": self._keep_alive,
         }
-        if json_mode:
-            payload["format"] = "json"
+        if json_mode:  # a dict is a JSON schema: the model can only produce that shape
+            payload["format"] = json_mode if isinstance(json_mode, dict) else "json"
         msg = await self._post_chat(payload)
         return str(msg.get("content", ""))
 
@@ -95,3 +125,21 @@ class OllamaProvider(LLMProvider):
                     ToolCall(str(fn["name"]), args if isinstance(args, dict) else {})
                 )
         return ChatReply(str(msg.get("content", "")), calls, msg)
+
+    async def chat_stream(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
+        max_tokens: int | None = None,
+    ) -> AsyncGenerator[str, None]:
+        payload: dict[str, Any] = {
+            "model": self._model,
+            "stream": True,
+            "messages": messages,
+            "options": self._options(max_tokens),
+            "keep_alive": self._keep_alive,
+        }
+        if tools:
+            payload["tools"] = tools
+        async for chunk in self._post_chat_stream(payload):
+            yield chunk
+
+

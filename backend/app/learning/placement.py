@@ -1,162 +1,154 @@
-"""Adaptive placement test: pure logic (no DB, no LLM).
+"""Fixed placement test: pure logic (no DB, no LLM, no clock).
 
-Walk the prerequisite graph in topological order and binary-search the student's frontier:
-a correct answer on concept X means X and everything before it is probably known; a wrong
-answer means X and everything after it is probably unknown. 5 probes are enough for ~30
-concepts, and only the probed concepts need questions (fits lazy generation).
+How it works
+1. After processing, `select_concepts` picks up to 10 representative concepts, evenly spread over
+   the topological order (so every knowledge area and depth of the course is covered).
+2. Their questions are generated and validated in the background; the course only becomes
+   `ready` when every selected concept has valid questions (`decide_readiness`).
+3. The test is frozen (`pick_questions`): the same questions, in the same order, for every student.
+4. The student answers everything, then submits once. `grade` + `estimate` turn the answers into
+   one result per concept (deterministic: same answers, same result).
 
-One MCQ is weak evidence (25% guess rate), so the frontier concept is asked a second time
-with a different question. Concepts are only PLACED OUT (treated as mastered, with an early
-review scheduled) when that confirmation passes; otherwise the result is only a softer
-prior for p_known."""
+The result only sets the STARTING point: the initial BKT probability (p_init) and the starting
+question difficulty of each stage. It never marks a stage as mastered and never unlocks
+anything: every stage is still earned by passing its own quiz."""
 
-import copy
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from typing import Iterable, Sequence
 
-MAX_PROBES = 5  # search questions; +1 confirmation question at the end
-P_PLACED_OUT = 0.90  # shown on the stage; the stage is also flagged mastered
-P_KNOWN_SOFT = 0.45  # probably known but not enough evidence to skip
-P_UNKNOWN_BASE = 0.15  # after the frontier; + up to 0.15 depending on the level
-PROBE_DIFFICULTY = 0.5
+MIN_STAGES_FOR_PLACEMENT = 4  # fewer stages than this: no level test is offered
+MAX_TEST_CONCEPTS = 10
+QUESTIONS_PER_CONCEPT = 2
+GUESS_RATE = 0.25  # four options: a blind guess is right a quarter of the time
+P_INIT_CEILING = 0.5  # a level test alone never makes a stage "probably mastered"
+START_EASIEST = 0.3  # first quiz difficulty for a concept the student does not know
+START_SPAN = 0.4  # ... up to 0.7 for a concept the student knows well
 
 
-@dataclass
-class PlacementState:
-    order: list[str]  # topological order of concept ids
-    answers: dict[str, bool] = field(
-        default_factory=dict
-    )  # current belief per probed concept
-    confirmed: list[str] = field(default_factory=list)  # answered correctly twice
-    unconfirmable: list[str] = field(
-        default_factory=list
-    )  # no second question available
-    used: list[str] = field(default_factory=list)  # question ids already asked
-    asked: int = 0  # questions answered so far
-    current: dict | None = None  # {"concept_id", "question_id"} being asked
+def select_concepts(order: Sequence[str], max_concepts: int = MAX_TEST_CONCEPTS) -> list[str]:
+    """Evenly spaced concepts over the topological order, first and last included.
+    Courses with fewer than MIN_STAGES_FOR_PLACEMENT concepts get no test."""
+    n = len(order)
+    if n < MIN_STAGES_FOR_PLACEMENT:
+        return []
+    k = min(n, max(2, max_concepts))
+    if k == n:
+        return list(order)
+    picks = sorted({round(i * (n - 1) / (k - 1)) for i in range(k)})
+    return [order[i] for i in picks]
 
-    @property
-    def lo(self) -> int:
-        """First index not yet known to be 'known'."""
-        idx = [self.order.index(c) + 1 for c, ok in self.answers.items() if ok]
-        return max(idx, default=0)
 
-    @property
-    def hi(self) -> int:
-        """First index known to be 'unknown' (exclusive end of the search window)."""
-        idx = [self.order.index(c) for c, ok in self.answers.items() if not ok]
-        return min(idx, default=len(self.order))
+def question_problems(stem: str, options: Sequence[str], correct_index: int,
+                      explanation: str | None = None) -> list[str]:
+    """Why a stored question must NOT be used in the level test (empty list = valid)."""
+    problems: list[str] = []
+    if not isinstance(stem, str) or len(stem.strip()) < 10:
+        problems.append("stem_too_short")
+    opts = [o.strip() for o in options if isinstance(o, str)]
+    if len(opts) != len(options) or len(opts) < 3 or any(not o for o in opts):
+        problems.append("bad_options")
+    elif len({o.lower() for o in opts}) != len(opts):
+        problems.append("duplicate_options")
+    if not isinstance(correct_index, int) or not 0 <= correct_index < len(options):
+        problems.append("bad_correct_index")
+    return problems
 
-    def to_dict(self) -> dict:
-        return {
-            "order": self.order,
-            "answers": self.answers,
-            "confirmed": self.confirmed,
-            "unconfirmable": self.unconfirmable,
-            "used": self.used,
-            "asked": self.asked,
-            "current": self.current,
-        }
 
-    @classmethod
-    def from_dict(cls, d: dict) -> "PlacementState":
-        return cls(
-            order=list(d["order"]),
-            answers=dict(d.get("answers") or {}),
-            confirmed=list(d.get("confirmed") or []),
-            unconfirmable=list(d.get("unconfirmable") or []),
-            used=list(d.get("used") or []),
-            asked=int(d.get("asked") or 0),
-            current=d.get("current"),
-        )
+def pick_questions(questions: Iterable, per_concept: int = QUESTIONS_PER_CONCEPT) -> list:
+    """Deterministic choice among a concept's valid questions: with two or more, the easiest
+    and the hardest (a wider signal than two similar questions). Ties break on id."""
+    ranked = sorted(questions, key=lambda q: (q.difficulty, q.id))
+    if len(ranked) <= per_concept:
+        return ranked
+    if per_concept == 1:
+        return [ranked[len(ranked) // 2]]
+    middle = per_concept - 2
+    chosen = [ranked[0], *ranked[1:1 + middle], ranked[-1]]
+    return sorted(chosen, key=lambda q: (q.difficulty, q.id))
 
 
 @dataclass(frozen=True)
-class PlacementResult:
-    level: float  # 0..1, share of the roadmap below the frontier
-    placed_out: tuple[str, ...]  # concepts treated as mastered (provisionally)
-    priors: dict[str, float]  # p_known per concept
-    correct_probes: int
+class ConceptSupply:
+    concept_id: str
+    valid: int  # valid active questions stored for the concept
+    generating: bool  # a generation job for it is still queued or running
 
 
-def max_questions(state: PlacementState) -> int:
-    """Upper bound shown to the student: the search probes plus one confirmation."""
-    return min(MAX_PROBES, len(state.order)) + (1 if state.order else 0)
+def decide_readiness(supply: Sequence[ConceptSupply],
+                     per_concept: int = QUESTIONS_PER_CONCEPT) -> str:
+    """'none' (no test for this course) | 'failed' | 'waiting' | 'ready'."""
+    if not supply:
+        return "none"
+    if any(s.valid == 0 and not s.generating for s in supply):
+        return "failed"
+    if any(s.generating and s.valid < per_concept for s in supply):
+        return "waiting"
+    return "ready"
 
 
-def next_probe(state: PlacementState) -> str | None:
-    """Concept to ask about next. Either the middle of the remaining window (search), or,
-    once the frontier is found, a SECOND question on the last concept answered correctly
-    (confirmation: one MCQ can be a lucky guess, two in a row rarely are).
-    None when the test is over."""
-    if state.asked >= max_questions(state):
-        return None
-    if state.lo < state.hi and state.asked < MAX_PROBES:
-        return state.order[(state.lo + state.hi) // 2]
-    if state.lo > 0:
-        c = state.order[state.lo - 1]
-        if (
-            state.answers.get(c)
-            and c not in state.confirmed
-            and c not in state.unconfirmable
-        ):
-            return c
-    return None
+@dataclass(frozen=True)
+class ConceptResult:
+    concept_id: str
+    tested: bool
+    correct: int
+    total: int
+    score: float  # 0..1, guessing-corrected; estimated from the nearest tested concept if untested
+    p_init: float  # initial BKT P(known) for the stage
 
 
-def record(state: PlacementState, concept_id: str, correct: bool) -> None:
-    state.asked += 1
-    if concept_id in state.answers and state.answers[concept_id]:  # a confirmation
-        if correct:
-            state.confirmed.append(concept_id)
-        else:
-            state.answers[concept_id] = False  # it was a guess: search resumes below
-        return
-    state.answers[concept_id] = correct
-
-
-def skip_confirmation(state: PlacementState, concept_id: str) -> None:
-    """No second question exists for this concept: fall back to the 2-correct-probes rule."""
-    state.unconfirmable.append(concept_id)
-
-
-def lookahead(state: PlacementState, depth: int = 2) -> list[str]:
-    """Concepts that may be probed in the next `depth` steps, whichever way the student answers."""
-    cid = next_probe(state)
-    if cid is None:
-        return []
-    out: list[str] = []
-    frontier = [state]
-    for _ in range(max(1, depth)):
-        next_frontier: list[PlacementState] = []
-        for st in frontier:
-            cur = next_probe(st)
-            if cur is None:
-                continue
-            for outcome in (True, False):
-                sim = copy.deepcopy(st)
-                record(sim, cur, outcome)
-                nxt = next_probe(sim)
-                if nxt is not None:
-                    if nxt not in out:
-                        out.append(nxt)
-                    next_frontier.append(sim)
-        frontier = next_frontier
+def grade(items: Sequence[tuple[str, str, int]],
+          answers: dict[str, int]) -> dict[str, tuple[int, int]]:
+    """items = (concept_id, question_id, correct_index). Returns concept -> (correct, total)."""
+    out: dict[str, tuple[int, int]] = {}
+    for concept_id, question_id, correct_index in items:
+        right, total = out.get(concept_id, (0, 0))
+        out[concept_id] = (right + (1 if answers.get(question_id) == correct_index else 0), total + 1)
     return out
 
 
-def decide(state: PlacementState, min_correct: int = 2) -> PlacementResult:
-    n = len(state.order)
-    correct = sum(1 for ok in state.answers.values() if ok)
-    lo = min(state.lo, max(0, n - 1))  # never place out the whole course
-    level = lo / n if n else 0.0
-    frontier_ok = lo > 0 and state.order[lo - 1] in state.confirmed
-    place = lo if (frontier_ok or (correct >= min_correct and lo > 0)) else 0
-    priors: dict[str, float] = {}
-    for i, cid in enumerate(state.order):
-        if i < place:
-            priors[cid] = P_PLACED_OUT
-        elif i < lo:
-            priors[cid] = P_KNOWN_SOFT
+def concept_score(correct: int, total: int) -> float:
+    """Share of the knowledge that is NOT explained by blind guessing, 0..1."""
+    if total <= 0:
+        return 0.0
+    raw = correct / total
+    return round(max(0.0, (raw - GUESS_RATE) / (1 - GUESS_RATE)), 3)
+
+
+def p_init_from_score(score: float, base_p_init: float) -> float:
+    """base (never tested) .. P_INIT_CEILING (everything right). Existing BKT scale, no new model."""
+    span = max(0.0, P_INIT_CEILING - base_p_init)
+    return round(base_p_init + min(1.0, max(0.0, score)) * span, 3)
+
+
+def estimate(order: Sequence[str], tested: dict[str, tuple[int, int]],
+             base_p_init: float) -> list[ConceptResult]:
+    """One result per concept of the course, in order. A concept that was not in the test takes
+    the score of the nearest tested one (ties go to the LATER one: knowing an advanced concept
+    implies knowing what leads to it)."""
+    scores = {c: concept_score(*rt) for c, rt in tested.items() if rt[1] > 0 and c in order}
+    positions = {c: i for i, c in enumerate(order)}
+    anchors = sorted((positions[c], c) for c in scores)
+    out: list[ConceptResult] = []
+    for i, concept_id in enumerate(order):
+        if concept_id in scores:
+            right, total = tested[concept_id]
+            score, is_tested = scores[concept_id], True
+        elif anchors:
+            _, near = min(anchors, key=lambda a: (abs(a[0] - i), -a[0]))
+            right, total, score, is_tested = 0, 0, scores[near], False
         else:
-            priors[cid] = round(P_UNKNOWN_BASE + 0.15 * level, 3)
-    return PlacementResult(level, tuple(state.order[:place]), priors, correct)
+            right, total, score, is_tested = 0, 0, 0.0, False
+        out.append(ConceptResult(concept_id, is_tested, right, total, score,
+                                 p_init_from_score(score, base_p_init)))
+    return out
+
+
+def level_of(results: Iterable[ConceptResult]) -> float:
+    """Overall level 0..1 = mean score of the tested concepts."""
+    scores = [r.score for r in results if r.tested]
+    return round(sum(scores) / len(scores), 3) if scores else 0.0
+
+
+def start_difficulty(score: float) -> float:
+    """Difficulty of the first quiz question of a stage, from the student's score on it."""
+    return round(START_EASIEST + START_SPAN * min(1.0, max(0.0, score)), 2)

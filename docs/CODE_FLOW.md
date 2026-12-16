@@ -11,7 +11,7 @@ flowchart LR
     subgraph API["FastAPI API process"]
         Main["backend/app/main.py<br/>app, lifespan"]
         Admin["backend/app/api/v1/admin.py<br/>create_course, upload_document,<br/>reprocess, course_status"]
-        Security["backend/app/core/security.py<br/>require_admin -> current_user -> _decode"]
+        Security["backend/app/core/security.py<br/>current_user -> _decode"]
         Deps["backend/app/api/deps.py<br/>lru_cache dependency factories"]
         Ingest["backend/app/ai/rag/ingestion/pipeline.py<br/>IngestionPipeline"]
         Parser["backend/app/ai/rag/parsing/registry.py<br/>ParserRegistry"]
@@ -93,7 +93,7 @@ The API and worker use cached dependencies within their respective processes. `g
 ```mermaid
 flowchart TB
     Route["backend/app/api/v1/admin.py<br/>admin.upload_document (async)"]
-    Auth["backend/app/core/security.py<br/>require_admin -> current_user -> _decode"]
+    Auth["backend/app/core/security.py<br/>current_user -> _decode"]
     GetPipeline["backend/app/api/deps.py<br/>get_pipeline"]
     GetContent["backend/app/api/deps.py<br/>get_content_repo"]
     GetJobs["backend/app/api/deps.py<br/>get_jobs_repo"]
@@ -109,7 +109,7 @@ flowchart TB
     Enqueue["backend/app/repositories/jobs_repo.py<br/>JobsRepo.enqueue (sync DB write)"]
     Return["document_id, chunk_count, duplicate, job_id"]
 
-    Route -. "declares Depends(require_admin)" .-> Auth
+    Route -. "verifies course ownership" .-> Auth
     Route -. "declares Depends(get_pipeline)" .-> GetPipeline
     Route -. "declares Depends(get_content_repo)" .-> GetContent
     Route -. "declares Depends(get_jobs_repo)" .-> GetJobs
@@ -262,7 +262,7 @@ flowchart TB
 sequenceDiagram
     participant Client as Admin caller
     participant Route as admin.upload_document (backend/app/api/v1/admin.py)
-    participant Auth as require_admin / _decode (backend/app/core/security.py)
+    participant Auth as current_user / _decode (backend/app/core/security.py)
     participant Ingest as IngestionPipeline (backend/app/ai/rag/ingestion/pipeline.py)
     participant Parser as ParserRegistry (backend/app/ai/rag/parsing/registry.py)
     participant Chunker as ChunkRouter (backend/app/ai/rag/chunking/router.py)
@@ -274,7 +274,7 @@ sequenceDiagram
 
     Client->>Route: POST /api/v1/admin/documents<br/>course_id + file + bearer JWT
     Route->>Auth: dependency validation
-    Auth-->>Route: CurrentUser (admin)
+    Auth-->>Route: CurrentUser (course owner)
     Route->>Route: validate extension/size; write temporary file
     Route->>Ingest: await ingest_file_async(path, course_id, title)
     Note over Ingest: Runs ingest_file in a worker thread
@@ -306,7 +306,7 @@ sequenceDiagram
     end
 ```
 
-`POST /api/v1/admin/courses/{course_id}/reprocess` skips ingestion and enqueues the same job kind for an existing course. Both routes require admin JWT authorization.
+`POST /api/v1/admin/courses/{course_id}/reprocess` skips ingestion and enqueues the same job kind for an existing course. These endpoints require a valid user JWT and verify that the course belongs to that user; there are no admin/student roles.
 
 ### B. Background course processing
 

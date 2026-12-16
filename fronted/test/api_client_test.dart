@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:adaptive_learning/core/constants/app_strings.dart';
 import 'package:adaptive_learning/core/errors/api_exception.dart';
 import 'package:adaptive_learning/core/networking/api_client.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -64,7 +65,7 @@ void main() {
             .having(
               (error) => error.message,
               'message',
-              'الخدمة غير متاحة حالياً. حاول مرة أخرى لاحقاً.',
+              AppStrings.errServer,
             ),
       ),
     );

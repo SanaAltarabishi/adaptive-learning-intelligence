@@ -35,3 +35,5 @@ class ApiException implements Exception {
 /// User-facing text for any error.
 String errorMessage(Object error) =>
     error is ApiException ? error.message : AppStrings.errUnknown;
+
+

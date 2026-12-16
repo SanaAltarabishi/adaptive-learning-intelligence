@@ -30,14 +30,6 @@ class LearningPlanRepo:
             ).fetchone()
         return row is not None
 
-    def count_today(self, user_id: str, course_id: str) -> int:
-        with self._pool.connection() as c:
-            row = c.execute(
-                "select count(*) as n from learning_plans "
-                "where user_id=%s and course_id=%s and created_at >= current_date",
-                (user_id, course_id),
-            ).fetchone()
-        return int(row["n"])
 
     def create_draft(
         self,
@@ -109,3 +101,4 @@ class LearningPlanRepo:
                 (plan_id,),
             ).fetchone()
         return dict(accepted)
+

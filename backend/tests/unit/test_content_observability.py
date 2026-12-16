@@ -27,8 +27,6 @@ def test_evaluate_candidate_reports_maximum_similarity_scores():
         stem="Which value is correct?",
         options=["Red", "Blue", "Green", "Yellow"],
         correct_index=0,
-        evidence_quote="The source sentence supports this answer.",
-        source_text="The source sentence supports this answer.",
         solver_index=0,
         stem_vec=[1.0, 0.0],
         option_vecs=[
@@ -38,7 +36,6 @@ def test_evaluate_candidate_reports_maximum_similarity_scores():
             [-1.0, 0.0],
         ],
         existing_stem_vecs=[[0.8, 0.6]],
-        quote_min_chars=5,
         dup_similarity=0.9,
         option_max_similarity=0.9,
     )
@@ -62,13 +59,10 @@ def test_empty_similarity_comparisons_report_zero():
         stem="Which value is correct?",
         options=["Red", "Blue", "Green", "Yellow"],
         correct_index=0,
-        evidence_quote="The source sentence supports this answer.",
-        source_text="The source sentence supports this answer.",
         solver_index=0,
         stem_vec=[1.0, 0.0],
         option_vecs=[],
         existing_stem_vecs=[],
-        quote_min_chars=5,
         dup_similarity=0.9,
         option_max_similarity=0.9,
     )
@@ -236,5 +230,6 @@ def test_question_pipeline_persists_and_logs_verdict_scores(caplog):
         + _logged_events(caplog, "candidate_rejected")
     )
     assert set(candidate_events[0]["scores"]) == set(sink.saved["scores"])
+
 
 

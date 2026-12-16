@@ -19,12 +19,13 @@ class DocumentPicker {
     'html',
     'htm',
     'md',
+    'txt',
     'png',
     'jpg',
     'jpeg',
   ];
 
-  /// Lets the admin select any number of files at once. Empty list = cancelled.
+  /// Lets the user select any number of files at once. Empty list = cancelled.
   Future<List<PickedDocument>> pickMany() async {
     final files = await FilePicker.pickFiles(
       type: FileType.custom,

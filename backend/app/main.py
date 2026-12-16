@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import time
 import uuid
@@ -8,7 +9,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from psycopg_pool import PoolTimeout
 
-from app.api.deps import close_llm_providers, get_generation_llm, get_llm
+from app.api.deps import (
+    close_llm_providers,
+    get_change_bus,
+    get_generation_llm,
+    get_llm,
+    preload_models,
+)
 from app.api.v1 import (
     auth,
     courses,
@@ -33,11 +40,19 @@ log = logging.getLogger("app")
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    bus = get_change_bus()
     try:
         get_llm()
         get_generation_llm()
+        if get_settings().preload_models:
+            try:
+                await asyncio.to_thread(preload_models)
+            except Exception:  # noqa: BLE001 - never block startup; models load lazily instead
+                log.warning("model preload failed; will load on first use", exc_info=True)
+        bus.start(asyncio.get_running_loop())
         yield
     finally:
+        await asyncio.to_thread(bus.stop)
         await close_llm_providers()
 
 
@@ -81,7 +96,13 @@ async def database_unavailable(_: Request, exc: Exception) -> JSONResponse:
 
 
 @app.exception_handler(Exception)
-async def unhandled(_: Request, exc: Exception) -> JSONResponse:
+async def unhandled(request: Request, exc: Exception) -> JSONResponse:
     log.exception("Unhandled error")
-    return JSONResponse(status_code=500, content={"error": "internal_error",
-                                                  "message": "Unexpected server error"})
+    # This handler runs OUTSIDE the CORS middleware: without these headers the browser hides the
+    # real 500 behind "Failed to fetch". Add them so the app shows a proper error.
+    headers = {}
+    origin = request.headers.get("origin")
+    if origin and origin in settings.cors_origins.split(","):
+        headers = {"Access-Control-Allow-Origin": origin, "Vary": "Origin"}
+    return JSONResponse(status_code=500, headers=headers,
+                        content={"error": "internal_error", "message": "Unexpected server error"})

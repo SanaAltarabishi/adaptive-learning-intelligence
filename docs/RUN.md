@@ -13,17 +13,16 @@ pytest
 ```
 
 ## 2. Database (from the project root)
-Copy BOTH migrations into supabase/migrations and push with the direct connection string
-(the CLI login-role path can fail with HTTP 451 in some regions):
+The ordered migrations are already in `supabase/migrations`. Push them with the direct
+connection string (the CLI login-role path can fail with HTTP 451 in some regions):
 ```powershell
-Copy-Item database/migrations/0001_init.sql supabase/migrations/20261209000000_init.sql
-Copy-Item database/migrations/0002_auto_content.sql supabase/migrations/20261210000000_auto_content.sql
 $pw = "YOUR_DB_PASSWORD"
 $DB = "postgresql://postgres.PROJECT_REF:$pw@aws-1-eu-west-1.pooler.supabase.com:5432/postgres"
 npx supabase db push --dry-run --remote="$DB"
 npx supabase db push --remote="$DB"
 ```
-Alternative: run each file in Dashboard > SQL Editor, 0001 first, then 0002.
+Alternative: run the SQL files in Dashboard > SQL Editor in timestamp order. Do not assign
+legacy courses with a null `owner_id` to an arbitrary account.
 
 ## 3. Configuration
 `Copy-Item .env.example .env`, then fill DATABASE_URL and SUPABASE_URL.
@@ -43,16 +42,21 @@ python -m app.worker
 The worker runs the automatic content jobs. Without it, uploaded courses stay in "processing".
 
 ## 6. Usage flow
-1. Make your user admin (SQL in the earlier notes) and get a token.
-2. POST /api/v1/admin/courses
-3. POST /api/v1/admin/documents (course_id + file). This is the only manual content step.
+1. Sign in with any user and get a token; there are no admin/student roles.
+2. Create a course with POST /api/v1/admin/courses. Its owner is set from the token.
+3. POST /api/v1/admin/documents (course_id + file). Only that course's owner can upload
+   or inspect its files and processing status.
 4. GET /api/v1/admin/courses/{id}/status until status is "ready"
    (shows concept count, active and rejected questions, and the job state).
-5. A student calls GET /api/v1/courses, then GET /api/v1/courses/{id}/stages.
+5. The same user calls GET /api/v1/courses, then GET /api/v1/courses/{id}/stages.
 6. Stage: POST /stages/{concept_id}/chat, then POST /stages/{concept_id}/quiz/start,
    GET /quiz/{session}/next, POST /quiz/{session}/answer.
 7. Report a bad question: POST /questions/{id}/report. At the configured number of distinct
    reporters the question is quarantined automatically.
+
+Apply the ownership migration before using the app. Existing courses whose `owner_id` is null
+are intentionally hidden until their correct owner is assigned; do not bulk-assign them to an
+arbitrary account.
 
 ## 7. Flutter
 ```powershell

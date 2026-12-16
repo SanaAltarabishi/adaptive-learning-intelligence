@@ -81,6 +81,14 @@ class DoclingParser:
             self._converter = DocumentConverter()
         return self._converter
 
+    def warm_up(self) -> None:
+        """Load the layout/table models now instead of during the first upload (~10 s)."""
+        try:
+            from docling.datamodel.base_models import InputFormat
+            self._get_converter().initialize_pipeline(InputFormat.PDF)
+        except Exception:  # noqa: BLE001 - optional optimisation: models then load on first use
+            log.warning("Docling warm-up failed; models will load on the first upload", exc_info=True)
+
     def parse(self, path: Path) -> list[Element]:
         try:
             doc = self._get_converter().convert(str(path)).document
@@ -228,3 +236,4 @@ class DoclingParser:
                     Element(ContentType.TEXT, normalize_text(text), path_, page, metadata)
                 )
         return elements
+

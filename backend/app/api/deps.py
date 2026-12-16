@@ -17,6 +17,8 @@ from app.ai.rag.retrieval.store import ChunkStore
 from app.ai.rag.tutor import RAGTutor
 from app.core.access import Access
 from app.core.config import get_settings
+from app.core.events import ChangeBus
+from app.core.security import warm_auth
 from app.db.pool import get_pool
 from app.learning.lesson_service import LessonService
 from app.learning.placement_service import PlacementService
@@ -51,6 +53,7 @@ async def close_llm_providers() -> None:
     finally:
         get_llm.cache_clear()
         get_generation_llm.cache_clear()
+        get_retriever.cache_clear()
         get_tutor.cache_clear()
         get_stage_tutor.cache_clear()
         get_course_processor.cache_clear()
@@ -62,7 +65,8 @@ async def close_llm_providers() -> None:
 @lru_cache
 def get_embedder() -> SentenceTransformerEmbedder:
     s = get_settings()
-    return SentenceTransformerEmbedder(s.embedding_model, s.embedding_dim)
+    return SentenceTransformerEmbedder(s.embedding_model, s.embedding_dim,
+                                       threads=s.embedding_threads)
 
 
 @lru_cache
@@ -71,11 +75,33 @@ def get_store() -> ChunkStore:
 
 
 @lru_cache
+def get_reranker():
+    """The ONE reranker instance every request reuses (the model is loaded exactly once)."""
+    s = get_settings()
+    return CrossEncoderReranker(s.rerank_model) if s.rerank_enabled else NoopReranker()
+
+
+@lru_cache
 def get_retriever() -> HybridRetriever:
     s = get_settings()
-    reranker = CrossEncoderReranker(s.rerank_model) if s.rerank_enabled else NoopReranker()
-    return HybridRetriever(get_store(), get_embedder(), reranker, s.retrieval_candidates,
+    return HybridRetriever(get_store(), get_embedder(), get_reranker(), s.retrieval_candidates,
                            s.retrieval_top_k)
+
+
+@lru_cache
+def get_change_bus() -> ChangeBus:
+    s = get_settings()
+    return ChangeBus(s.database_listen_url or s.database_url)
+
+
+def preload_models() -> None:
+    """Build the exact objects requests will reuse, so the first chat does not pay for model
+    loading. Blocking: run it in a worker thread. Also avoids two threads racing to build
+    the same lru_cache entry on the first concurrent requests."""
+    get_retriever()  # builds the shared store, embedder and (if enabled) the reranker
+    get_embedder().embed_query("warm up")  # initialises the encoder once
+    get_pipeline().warm_up()  # document-layout models, otherwise loaded during the first upload
+    warm_auth()  # JWT signing keys, otherwise downloaded during the first request
 
 
 @lru_cache
@@ -150,7 +176,7 @@ def get_lesson_service() -> LessonService:
         get_content_repo(),
         get_repo(),
         get_generation_llm(),
-        get_settings().context_max_chars,
+        get_settings().lesson_context_chars,
         jobs_repo=get_jobs_repo(),
     )
 
@@ -196,3 +222,4 @@ def get_concept_generator() -> ConceptGenerator:
     return ConceptGenerator(
         pipeline, get_content_repo(), get_jobs_repo(), lesson_service=get_lesson_service()
     )
+

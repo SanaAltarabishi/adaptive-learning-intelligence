@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-
 import '../../../core/constants/app_strings.dart';
 import '../../../core/theme/app_colors.dart';
 import '../domain/models.dart';
@@ -36,17 +35,22 @@ extension CourseStatusStyle on CourseStatus {
         CourseStatus.ready => AppColors.success,
         CourseStatus.failed => AppColors.danger,
         CourseStatus.processing => AppColors.info,
+        CourseStatus.empty => AppColors.inkSoft,
       };
 
   IconData get icon => switch (this) {
         CourseStatus.ready => Icons.check_circle_rounded,
         CourseStatus.failed => Icons.error_outline_rounded,
         CourseStatus.processing => Icons.hourglass_top_rounded,
+        CourseStatus.empty => Icons.upload_file_rounded,
       };
 
   String get label => switch (this) {
         CourseStatus.ready => AppStrings.courseReady,
         CourseStatus.failed => AppStrings.courseFailed,
         CourseStatus.processing => AppStrings.courseProcessing,
+        CourseStatus.empty => AppStrings.courseEmpty,
       };
 }
+
+

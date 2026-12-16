@@ -5,7 +5,9 @@ Replaces the multi-step tool-calling loop with deterministic context gathering
 followed by a single LLM call. Faster, simpler, and never forgets to ground answers."""
 import asyncio
 import logging
-from dataclasses import dataclass
+from contextlib import aclosing
+from dataclasses import dataclass, field
+from typing import Any, AsyncGenerator
 
 from app.ai.llm.base import LLMProvider
 from app.ai.rag.context import Source, assemble_context
@@ -40,6 +42,17 @@ class AgentContext:
     user_id: str
     course_id: str
     concept_id: str
+
+
+@dataclass
+class _Prepared:
+    """Everything decided BEFORE the LLM call (retrieval, evidence gate, prompt)."""
+
+    messages: list[dict[str, Any]] = field(default_factory=list)
+    chunks: list = field(default_factory=list)
+    sources: list[Source] = field(default_factory=list)
+    has_quiz_ctx: bool = False
+    abstain: bool = False
 
 
 @dataclass
@@ -120,17 +133,18 @@ class StageTutor:
             progress += " Recent mistakes: " + " | ".join(m[:100] for m in mistakes)
         return progress
 
-    async def ask(
+    async def _prepare(
         self,
         ctx: AgentContext,
         name: str,
         description: str | None,
         message: str,
         history: list[dict],
-        *,
-        active_question: dict | None = None,
-        answered_item: dict | None = None,
-    ) -> StageAnswer:
+        active_question: dict | None,
+        answered_item: dict | None,
+    ) -> _Prepared:
+        """Retrieval + evidence gate + prompt. Shared by the blocking and streaming paths so
+        both apply exactly the same grounding rules."""
         s = get_settings()
         cleaned = clean_history(history, self._max_turns)
         quiz_note = build_quiz_context_note(active_question, answered_item)
@@ -142,25 +156,17 @@ class StageTutor:
             and len(content_terms(message)) < 2
         )
 
-        progress_note = await asyncio.to_thread(self._student_note, ctx)
-        chunks = []
+        # The student-state lookup and the retrieval are independent (separate DB
+        # connections from the pool), so they run concurrently.
+        note_task = asyncio.create_task(asyncio.to_thread(self._student_note, ctx))
+        chunks: list = []
         sources: list[Source] = []
         context_text = ""
-
-        if not is_small_talk:
-            query = contextualize_query(message, cleaned, stage_name=name)
-            chunks = await asyncio.to_thread(
-                self._retriever.retrieve, ctx.course_id, query, ctx.concept_id
-            )
-            ok, _ = assess_evidence(
-                query,
-                chunks,
-                min_coverage=s.rag_min_term_coverage,
-                min_rerank_score=s.rag_min_rerank_score,
-            )
-            if not ok:
+        try:
+            if not is_small_talk:
+                query = contextualize_query(message, cleaned, stage_name=name)
                 chunks = await asyncio.to_thread(
-                    self._retriever.retrieve, ctx.course_id, query, None
+                    self._retriever.retrieve, ctx.course_id, query, ctx.concept_id
                 )
                 ok, _ = assess_evidence(
                     query,
@@ -168,10 +174,25 @@ class StageTutor:
                     min_coverage=s.rag_min_term_coverage,
                     min_rerank_score=s.rag_min_rerank_score,
                 )
-            if ok:
-                context_text, sources = assemble_context(chunks, self._max_chars)
-            elif not has_quiz_ctx:
-                return StageAnswer(NO_CONTEXT, [], "abstain")
+                if not ok:
+                    chunks = await asyncio.to_thread(
+                        self._retriever.retrieve, ctx.course_id, query, None
+                    )
+                    ok, _ = assess_evidence(
+                        query,
+                        chunks,
+                        min_coverage=s.rag_min_term_coverage,
+                        min_rerank_score=s.rag_min_rerank_score,
+                    )
+                if ok:
+                    context_text, sources = assemble_context(chunks, self._max_chars)
+                elif not has_quiz_ctx:
+                    note_task.cancel()
+                    return _Prepared(has_quiz_ctx=has_quiz_ctx, abstain=True)
+            progress_note = await note_task
+        except BaseException:
+            note_task.cancel()
+            raise
 
         system = SYSTEM.format(
             name=name,
@@ -182,15 +203,79 @@ class StageTutor:
             system += f"\n\nCurrent screen context:\n{quiz_note}"
         if context_text:
             system += f"\n\nNumbered course passages:\n{context_text}"
+        messages = [
+            {"role": "system", "content": system},
+            *cleaned,
+            {"role": "user", "content": message},
+        ]
+        return _Prepared(messages, chunks, sources, has_quiz_ctx)
 
-        messages = [{"role": "system", "content": system}, *cleaned, {"role": "user", "content": message}]
-        reply = await self._llm.chat(messages, None, max_tokens=MAX_REPLY_TOKENS)
-        answer = sanitize_citations(reply.content.strip(), len(sources))
-
-        if sources and not has_quiz_ctx:
-            if not answer or not answer_has_evidence_overlap(answer, chunks, s.rag_min_answer_overlap):
+    def _finalize(self, raw: str, prep: _Prepared) -> StageAnswer:
+        """Citation sanitising + the post-hoc evidence-overlap gate (identical for both paths)."""
+        s = get_settings()
+        answer = sanitize_citations(raw.strip(), len(prep.sources))
+        if prep.sources and not prep.has_quiz_ctx:
+            if not answer or not answer_has_evidence_overlap(
+                answer, prep.chunks, s.rag_min_answer_overlap
+            ):
                 return StageAnswer(NO_CONTEXT, [], "abstain")
-            return StageAnswer(answer, sources, "rag")
+            return StageAnswer(answer, prep.sources, "rag")
+        mode = "hint" if prep.has_quiz_ctx else "chat"
+        return StageAnswer(answer or NO_CONTEXT, prep.sources, mode)
 
-        mode = "hint" if has_quiz_ctx else "chat"
-        return StageAnswer(answer or NO_CONTEXT, sources, mode)
+    async def ask(
+        self,
+        ctx: AgentContext,
+        name: str,
+        description: str | None,
+        message: str,
+        history: list[dict],
+        *,
+        active_question: dict | None = None,
+        answered_item: dict | None = None,
+    ) -> StageAnswer:
+        prep = await self._prepare(
+            ctx, name, description, message, history, active_question, answered_item
+        )
+        if prep.abstain:
+            return StageAnswer(NO_CONTEXT, [], "abstain")
+        reply = await self._llm.chat(prep.messages, None, max_tokens=MAX_REPLY_TOKENS)
+        return self._finalize(reply.content, prep)
+
+
+    async def ask_events(
+        self,
+        ctx: AgentContext,
+        name: str,
+        description: str | None,
+        message: str,
+        history: list[dict],
+        *,
+        active_question: dict | None = None,
+        answered_item: dict | None = None,
+    ) -> AsyncGenerator[dict[str, Any], None]:
+        """Streaming with the same guarantees as ask().
+
+        Yields {"type": "delta", "text": ...} while the model writes, then exactly one
+        {"type": "done", "answer", "sources", "mode"}. The final event is authoritative: it
+        carries citation-sanitised text and applies the evidence-overlap gate, so a client
+        must REPLACE its streamed text with it (an answer that fails the gate is swapped for
+        the standard "no relevant material" reply, exactly like the blocking endpoint)."""
+        prep = await self._prepare(
+            ctx, name, description, message, history, active_question, answered_item
+        )
+        if prep.abstain:
+            yield {"type": "done", "answer": NO_CONTEXT, "sources": [], "mode": "abstain"}
+            return
+        parts: list[str] = []
+        async with aclosing(
+            self._llm.chat_stream(prep.messages, None, max_tokens=MAX_REPLY_TOKENS)
+        ) as stream:
+            async for chunk in stream:
+                if chunk:
+                    parts.append(chunk)
+                    yield {"type": "delta", "text": chunk}
+        final = self._finalize("".join(parts), prep)
+        yield {"type": "done", "answer": final.answer, "sources": final.sources,
+               "mode": final.mode}
+

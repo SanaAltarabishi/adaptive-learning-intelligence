@@ -1,15 +1,16 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-
-import '../../features/admin/presentation/admin_dashboard_screen.dart';
 import '../../features/auth/application/session_controller.dart';
 import '../../features/auth/presentation/auth_status_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/learning/presentation/course_list_screen.dart';
+import '../../features/learning/presentation/placement_screen.dart';
+import '../../features/learning/presentation/progress_screen.dart';
 import '../../features/learning/presentation/quiz_screen.dart';
 import '../../features/learning/presentation/stage_map_screen.dart';
 import '../../features/learning/presentation/stage_screen.dart';
+import '../../features/learning/presentation/study_plan_screen.dart';
 import '../logging/app_logger.dart';
 import 'routes.dart';
 
@@ -38,10 +39,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       if (user == null) return go(Routes.login);
 
       const entry = {Routes.splash, Routes.login, Routes.loading, Routes.authError};
-      final home = user.isAdmin ? Routes.admin : Routes.student;
-      if (entry.contains(location)) return go(home);
-      if (user.isAdmin && location != Routes.admin) return go(Routes.admin);
-      if (!user.isAdmin && location == Routes.admin) return go(Routes.student);
+      if (entry.contains(location)) return go(Routes.home);
       return null;
     },
     routes: [
@@ -49,13 +47,27 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(path: Routes.loading, builder: (_, __) => const AuthLoadingScreen()),
       GoRoute(path: Routes.login, builder: (_, __) => const LoginScreen()),
       GoRoute(path: Routes.authError, builder: (_, __) => const AuthErrorScreen()),
-      GoRoute(path: Routes.student, builder: (_, __) => const CourseListScreen()),
-      GoRoute(path: Routes.admin, builder: (_, __) => const AdminDashboardScreen()),
+      GoRoute(path: Routes.home, builder: (_, __) => const CourseListScreen()),
       GoRoute(
         path: '/courses/:courseId',
         builder: (_, state) =>
             StageMapScreen(courseId: state.pathParameters['courseId']!),
         routes: [
+          GoRoute(
+            path: 'placement',
+            builder: (_, state) =>
+                PlacementScreen(courseId: state.pathParameters['courseId']!),
+          ),
+          GoRoute(
+            path: 'plan',
+            builder: (_, state) =>
+                StudyPlanScreen(courseId: state.pathParameters['courseId']!),
+          ),
+          GoRoute(
+            path: 'progress',
+            builder: (_, state) =>
+                ProgressScreen(courseId: state.pathParameters['courseId']!),
+          ),
           GoRoute(
             path: 'stages/:conceptId',
             builder: (_, state) => StageScreen(

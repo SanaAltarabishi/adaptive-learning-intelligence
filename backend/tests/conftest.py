@@ -11,8 +11,10 @@ def _eager_generation_for_legacy_tests(request, monkeypatch):
         monkeypatch.setenv("LAZY_GENERATION", "true")
     else:
         monkeypatch.setenv("LAZY_GENERATION", "false")
+    monkeypatch.setenv("PRELOAD_MODELS", "false")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
 
 
