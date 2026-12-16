@@ -2,19 +2,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../features/admin/data/admin_repository.dart';
-import '../features/admin/data/document_picker.dart';
 import '../features/auth/data/supabase_auth_repository.dart';
-import '../features/auth/domain/auth_repository.dart';
+import '../features/courses/data/courses_repository.dart';
+import '../features/courses/data/document_picker.dart';
 import '../features/learning/data/api_learning_repository.dart';
-import '../features/learning/domain/learning_repository.dart';
+import '../features/learning/data/study_plan_repository.dart';
 import 'config.dart';
 import 'constants/app_strings.dart';
 import 'errors/api_exception.dart';
 import 'logging/app_logger.dart';
 import 'networking/api_client.dart';
-
-/// Composition root: the only place that wires concrete classes together.
 
 final supabaseClientProvider =
     Provider<SupabaseClient>((ref) => Supabase.instance.client);
@@ -50,19 +47,23 @@ final apiClientProvider = Provider<ApiClient>((ref) {
   );
 });
 
-final authRepositoryProvider = Provider<AuthRepository>(
+final authRepositoryProvider = Provider<SupabaseAuthRepository>(
   (ref) => SupabaseAuthRepository(
     ref.watch(supabaseClientProvider),
     ref.watch(apiClientProvider),
   ),
 );
 
-final learningRepositoryProvider = Provider<LearningRepository>(
+final learningRepositoryProvider = Provider<ApiLearningRepository>(
   (ref) => ApiLearningRepository(ref.watch(apiClientProvider)),
 );
 
-final adminRepositoryProvider = Provider<AdminRepository>(
-  (ref) => AdminRepository(ref.watch(apiClientProvider)),
+final studyPlanRepositoryProvider = Provider<StudyPlanRepository>(
+  (ref) => StudyPlanRepository(ref.watch(apiClientProvider)),
+);
+
+final coursesRepositoryProvider = Provider<CoursesRepository>(
+  (ref) => CoursesRepository(ref.watch(apiClientProvider)),
 );
 
 final documentPickerProvider =

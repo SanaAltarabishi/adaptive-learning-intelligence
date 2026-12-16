@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import 'app_colors.dart';
@@ -5,17 +6,32 @@ import 'app_tokens.dart';
 
 abstract final class AppTheme {
   static ThemeData get light {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: AppColors.primary,
+    final scheme = const ColorScheme(
       brightness: Brightness.light,
-      surface: AppColors.canvas,
+      primary: AppColors.primary,
+      onPrimary: Colors.white,
+      secondary: AppColors.sage,
+      onSecondary: AppColors.ink,
+      error: AppColors.danger,
+      onError: Colors.white,
+      surface: AppColors.surface,
+      onSurface: AppColors.ink,
     );
+
     final fieldBorder = OutlineInputBorder(
       borderRadius: BorderRadius.circular(AppRadius.md),
       borderSide: const BorderSide(color: AppColors.border),
     );
     return ThemeData(
       useMaterial3: true,
+      visualDensity: VisualDensity.standard,
+      pageTransitionsTheme: const PageTransitionsTheme(builders: {
+        TargetPlatform.android: FadeUpwardsPageTransitionsBuilder(),
+        TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.windows: FadeUpwardsPageTransitionsBuilder(),
+        TargetPlatform.linux: FadeUpwardsPageTransitionsBuilder(),
+        TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+      }),
       colorScheme: scheme,
       scaffoldBackgroundColor: AppColors.canvas,
       appBarTheme: const AppBarTheme(

@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/errors/api_exception.dart';
 import '../../../core/logging/app_logger.dart';
 import '../../../core/providers.dart';
-import '../domain/learning_repository.dart';
+import '../data/api_learning_repository.dart';
 import '../domain/models.dart';
 
 enum QuizPhase { loading, question, submitting, feedback, finished, error }
@@ -31,8 +31,6 @@ class QuizState {
   final QuizQuestion? question;
   final int? selectedIndex;
   final AnswerResult? result;
-
-  /// Error text. Shown full-screen in [QuizPhase.error], inline in [QuizPhase.question].
   final String? message;
   final QuizRetry retry;
   final bool passed;
@@ -68,7 +66,6 @@ class QuizState {
       );
 }
 
-/// One quiz run for one stage (argument = concept id). Auto-disposed when the screen closes.
 final quizControllerProvider = NotifierProvider.autoDispose
     .family<QuizController, QuizState, String>(QuizController.new);
 
@@ -78,7 +75,7 @@ class QuizController extends AutoDisposeFamilyNotifier<QuizState, String> {
   String? _sessionId;
   var _alive = true;
 
-  LearningRepository get _repository => ref.read(learningRepositoryProvider);
+  ApiLearningRepository get _repository => ref.read(learningRepositoryProvider);
 
   @override
   QuizState build(String arg) {
@@ -129,7 +126,6 @@ class QuizController extends AutoDisposeFamilyNotifier<QuizState, String> {
     }
   }
 
-  /// After the feedback card: next question, or the final result.
   Future<void> advance() async {
     final result = state.result;
     if (state.phase != QuizPhase.feedback || result == null) return;
@@ -142,6 +138,11 @@ class QuizController extends AutoDisposeFamilyNotifier<QuizState, String> {
         stars: result.stars,
       );
     }
+  }
+
+  Future<void> handleQuarantined() async {
+    if (_sessionId == null || state.phase == QuizPhase.finished) return;
+    await _loadNext();
   }
 
   Future<void> retry() => state.retry == QuizRetry.start ? start() : _loadNext();

@@ -1,40 +1,83 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import '../../../core/constants/app_strings.dart';
+import '../../../core/errors/api_exception.dart';
+import '../../../core/providers.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_tokens.dart';
-import '../application/report_controller.dart';
 
-/// Opens the "report a question" sheet. Returns true when a report was sent.
-Future<bool> showReportSheet(BuildContext context, String questionId) async {
-  final sent = await showModalBottomSheet<bool>(
+enum ReportOutcome { cancelled, sent, quarantined }
+
+enum _ReportReason {
+  wrongAnswer('wrong_answer', AppStrings.reportReasonWrongAnswer),
+  unclear('unclear', AppStrings.reportReasonUnclear),
+  offTopic('off_topic', AppStrings.reportReasonOffTopic),
+  other('other', AppStrings.reportReasonOther);
+
+  const _ReportReason(this.apiValue, this.label);
+  final String apiValue;
+  final String label;
+}
+
+Future<ReportOutcome> showReportSheet(BuildContext context, String questionId) async {
+  final outcome = await showModalBottomSheet<ReportOutcome>(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
     backgroundColor: AppColors.surface,
     builder: (_) => _ReportSheet(questionId: questionId),
   );
-  return sent ?? false;
+  return outcome ?? ReportOutcome.cancelled;
 }
 
-class _ReportSheet extends ConsumerWidget {
+class _ReportSheet extends ConsumerStatefulWidget {
   const _ReportSheet({required this.questionId});
-
   final String questionId;
 
-  static String _label(ReportReason reason) => switch (reason) {
-        ReportReason.wrongAnswer => AppStrings.reportReasonWrongAnswer,
-        ReportReason.unclear => AppStrings.reportReasonUnclear,
-        ReportReason.offTopic => AppStrings.reportReasonOffTopic,
-        ReportReason.other => AppStrings.reportReasonOther,
-      };
+  @override
+  ConsumerState<_ReportSheet> createState() => _ReportSheetState();
+}
+
+class _ReportSheetState extends ConsumerState<_ReportSheet> {
+  final _note = TextEditingController();
+  _ReportReason _reason = _ReportReason.wrongAnswer;
+  bool _sending = false;
+  String? _error;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(reportControllerProvider);
-    final controller = ref.read(reportControllerProvider.notifier);
+  void dispose() {
+    _note.dispose();
+    super.dispose();
+  }
 
+  Future<void> _submit() async {
+    if (_sending) return;
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    final note = _note.text.trim();
+    try {
+      final quarantined = await ref.read(learningRepositoryProvider).report(
+            widget.questionId,
+            _reason.apiValue,
+            note.isEmpty ? null : note,
+          );
+      if (!mounted) return;
+      Navigator.of(context)
+          .pop(quarantined ? ReportOutcome.quarantined : ReportOutcome.sent);
+    } on ApiException catch (error) {
+      if (mounted) {
+        setState(() {
+          _sending = false;
+          _error = error.message;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Padding(
       padding: EdgeInsets.fromLTRB(
         AppSpacing.xl,
@@ -51,40 +94,36 @@ class _ReportSheet extends ConsumerWidget {
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: AppSpacing.md),
-          for (final reason in ReportReason.values)
+          for (final reason in _ReportReason.values)
             ListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text(_label(reason)),
+              title: Text(reason.label),
               trailing: Icon(
-                state.reason == reason
+                _reason == reason
                     ? Icons.radio_button_checked_rounded
                     : Icons.radio_button_off_rounded,
-                color: state.reason == reason
-                    ? AppColors.primary
-                    : AppColors.inkFaint,
+                color: _reason == reason ? AppColors.primary : AppColors.inkFaint,
               ),
-              onTap: () => controller.setReason(reason),
+              onTap: () => setState(() {
+                _reason = reason;
+                _error = null;
+              }),
             ),
           TextField(
-            onChanged: controller.setNote,
+            controller: _note,
             maxLength: 500,
             maxLines: 2,
             decoration: const InputDecoration(hintText: AppStrings.reportNoteHint),
           ),
-          if (state.error != null)
+          if (_error != null)
             Padding(
               padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-              child: Text(state.error!, style: const TextStyle(color: AppColors.danger)),
+              child: Text(_error!, style: const TextStyle(color: AppColors.danger)),
             ),
           const SizedBox(height: AppSpacing.sm),
           FilledButton(
-            onPressed: state.sending
-                ? null
-                : () async {
-                    final sent = await controller.submit(questionId);
-                    if (sent && context.mounted) Navigator.of(context).pop(true);
-                  },
-            child: state.sending
+            onPressed: _sending ? null : _submit,
+            child: _sending
                 ? const SizedBox.square(
                     dimension: 22,
                     child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white),

@@ -9,13 +9,6 @@ class ReviewState:
     repetitions: int = 0
 
 
-def quality_from_outcome(correct: bool, difficulty: float) -> int:
-    """Map a deterministic MCQ outcome to SM-2 quality 0-5 (no self-rating available)."""
-    if not correct:
-        return 2 if difficulty < 0.5 else 1
-    return 5 if difficulty < 0.34 else 4 if difficulty < 0.67 else 3
-
-
 def quality_from_session(correct: int, total: int, passed: bool) -> int:
     """One SM-2 review per quiz SESSION (not per answer). Quality from session accuracy."""
     if total <= 0:

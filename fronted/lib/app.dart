@@ -16,3 +16,5 @@ class AdaptiveLearningApp extends ConsumerWidget {
         routerConfig: ref.watch(appRouterProvider),
       );
 }
+
+

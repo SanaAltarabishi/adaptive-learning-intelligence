@@ -1,10 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-
 import '../../../core/constants/app_strings.dart';
-import '../../../core/logging/app_logger.dart';
-import '../../../core/router/routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/error_view.dart';
@@ -14,10 +12,17 @@ import '../../../core/widgets/surface_card.dart';
 import '../application/quiz_controller.dart';
 import '../application/stage_map_controller.dart';
 import '../domain/models.dart';
+import 'progress_screen.dart';
 import 'report_sheet.dart';
+import 'stage_chat_panel.dart';
+import 'stage_screen.dart';
 
 class QuizScreen extends ConsumerWidget {
-  const QuizScreen({super.key, required this.courseId, required this.conceptId});
+  const QuizScreen({
+    super.key,
+    required this.courseId,
+    required this.conceptId,
+  });
 
   final String courseId;
   final String conceptId;
@@ -29,59 +34,125 @@ class QuizScreen extends ConsumerWidget {
     final controller = ref.read(provider.notifier);
     final question = state.question;
 
-    // A passed stage takes the student straight back to the path, refreshed, so the
-    // next stage is already unlocked (and its questions requested) when the map shows.
     ref.listen<QuizState>(provider, (previous, next) {
-      final justFinished =
-          previous?.phase != QuizPhase.finished && next.phase == QuizPhase.finished;
-      if (!justFinished || !next.passed || !context.mounted) return;
-      AppLog.d('Quiz', 'stage $conceptId passed -> back to the map');
+      // Trigger haptic feedback when the answer result first appears.
+      final resultJustAppeared =
+          previous?.result == null && next.result != null;
+
+      if (resultJustAppeared) {
+        if (next.result!.correct) {
+          HapticFeedback.lightImpact();
+        } else {
+          HapticFeedback.heavyImpact();
+        }
+      }
+
+      // Refresh related providers when the quiz is finished.
+      final justFinished = previous?.phase != QuizPhase.finished &&
+          next.phase == QuizPhase.finished;
+
+      if (!justFinished) return;
+
       ref.invalidate(stageMapProvider(courseId));
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppStrings.stageCompleted(next.stars))),
-      );
-      context.go(Routes.courseMap(courseId));
+      ref.invalidate(courseProfileProvider(courseId));
+      ref.invalidate(stageLessonProvider(conceptId));
     });
 
     return Scaffold(
       appBar: AppBar(
         title: const Text(AppStrings.quizTitle),
         actions: [
-          if (question != null && state.phase != QuizPhase.finished)
+          if (question != null && state.phase != QuizPhase.finished) ...[
+            IconButton(
+              tooltip: AppStrings.askTutorInQuiz,
+              icon: const Icon(Icons.lightbulb_outline_rounded),
+              onPressed: () => _openTutorSheet(context, state),
+            ),
             IconButton(
               tooltip: AppStrings.reportIssue,
               icon: const Icon(Icons.flag_outlined),
               onPressed: () async {
-                final sent = await showReportSheet(context, question.id);
-                if (sent && context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text(AppStrings.reportThanks)),
-                  );
+                final outcome = await showReportSheet(context, question.id);
+
+                if (!context.mounted || outcome == ReportOutcome.cancelled) {
+                  return;
+                }
+
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(AppStrings.reportThanks),
+                  ),
+                );
+
+                if (outcome == ReportOutcome.quarantined &&
+                    state.result == null) {
+                  await controller.handleQuarantined();
                 }
               },
             ),
+          ],
         ],
       ),
       body: switch (state.phase) {
-        QuizPhase.loading when question == null =>
-          const LoadingView(message: AppStrings.startingQuiz),
+        QuizPhase.loading when question == null => const LoadingView(
+            message: AppStrings.startingQuiz,
+          ),
         QuizPhase.error => ErrorView(
             message: state.message ?? AppStrings.errUnknown,
             onRetry: controller.retry,
           ),
         QuizPhase.finished => _FinishedView(
             state: state,
-            onBack: () => context.pop(),
+            onBack: () {
+              context.pop();
+
+              if (state.passed && context.mounted && context.canPop()) {
+                context.pop();
+              }
+            },
             onRetry: controller.start,
           ),
-        _ => _QuestionView(state: state, controller: controller),
+        _ => _QuestionView(
+            state: state,
+            controller: controller,
+          ),
       },
+    );
+  }
+
+  void _openTutorSheet(
+    BuildContext context,
+    QuizState state,
+  ) {
+    final question = state.question;
+    if (question == null) return;
+
+    final answered = state.result != null;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: AppColors.canvas,
+      builder: (_) => SizedBox(
+        height: MediaQuery.of(context).size.height * 0.72,
+        child: StageChatPanel(
+          conceptId: conceptId,
+          activeQuestionId: answered ? null : question.id,
+          lastQuestionId: answered ? question.id : null,
+          lastSelectedIndex: answered ? state.selectedIndex : null,
+          bannerText: answered ? null : AppStrings.askTutorHintNote,
+        ),
+      ),
     );
   }
 }
 
 class _QuestionView extends StatelessWidget {
-  const _QuestionView({required this.state, required this.controller});
+  const _QuestionView({
+    required this.state,
+    required this.controller,
+  });
 
   final QuizState state;
   final QuizController controller;
@@ -89,9 +160,13 @@ class _QuestionView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final question = state.question;
-    if (question == null) return const LoadingView();
+
+    if (question == null) {
+      return const LoadingView();
+    }
 
     final result = state.result;
+
     final busy =
         state.phase == QuizPhase.submitting || state.phase == QuizPhase.loading;
 
@@ -121,20 +196,26 @@ class _QuestionView extends StatelessWidget {
               const SizedBox(height: AppSpacing.xl),
               for (var i = 0; i < question.options.length; i++)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                  padding: const EdgeInsets.only(
+                    bottom: AppSpacing.md,
+                  ),
                   child: _OptionTile(
                     index: i,
                     text: question.options[i],
                     selected: state.selectedIndex == i,
                     correctIndex: result?.correctIndex,
                     revealed: result != null,
-                    onTap: result == null && !busy ? () => controller.select(i) : null,
+                    onTap: result == null && !busy
+                        ? () => controller.select(i)
+                        : null,
                   ),
                 ),
               if (state.message != null)
                 Text(
                   state.message!,
-                  style: const TextStyle(color: AppColors.danger),
+                  style: const TextStyle(
+                    color: AppColors.danger,
+                  ),
                 ),
               if (result != null) _Feedback(result: result),
             ],
@@ -157,10 +238,12 @@ class _QuestionView extends StatelessWidget {
                               color: Colors.white,
                             ),
                           )
-                        : const Text(AppStrings.submitAnswer),
+                        : const Text(
+                            AppStrings.submitAnswer,
+                          ),
                   )
                 : FilledButton(
-                    onPressed: controller.advance,
+                    onPressed: busy ? null : controller.advance,
                     child: Text(
                       result.outcome == QuizOutcome.keepGoing
                           ? AppStrings.nextQuestion
@@ -254,28 +337,44 @@ class _OptionTile extends StatelessWidget {
 }
 
 class _Feedback extends StatelessWidget {
-  const _Feedback({required this.result});
+  const _Feedback({
+    required this.result,
+  });
 
   final AnswerResult result;
 
   @override
   Widget build(BuildContext context) {
     final color = result.correct ? AppColors.success : AppColors.danger;
+
     final explanation = result.explanation;
+
+    final beforePct = (result.pBefore.clamp(0.0, 1.0) * 100).round();
+
+    final afterPct = (result.pKnown.clamp(0.0, 1.0) * 100).round();
+
     return Padding(
-      padding: const EdgeInsets.only(top: AppSpacing.sm),
+      padding: const EdgeInsets.only(
+        top: AppSpacing.sm,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             result.correct ? AppStrings.correct : AppStrings.incorrect,
-            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: color),
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: color,
+            ),
           ),
           if (explanation != null && explanation.isNotEmpty) ...[
             const SizedBox(height: AppSpacing.xs),
             RichMessage(
               explanation,
-              style: const TextStyle(color: AppColors.inkSoft),
+              style: const TextStyle(
+                color: AppColors.inkSoft,
+              ),
             ),
           ],
           const SizedBox(height: AppSpacing.md),
@@ -290,8 +389,14 @@ class _Feedback extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.xs),
           Text(
-            AppStrings.masteryEstimate((result.pKnown.clamp(0.0, 1.0) * 100).round()),
-            style: const TextStyle(fontSize: 12, color: AppColors.inkSoft),
+            AppStrings.masteryDelta(
+              beforePct,
+              afterPct,
+            ),
+            style: const TextStyle(
+              fontSize: 12,
+              color: AppColors.inkSoft,
+            ),
           ),
         ],
       ),
@@ -314,11 +419,14 @@ class _FinishedView extends StatelessWidget {
   Widget build(BuildContext context) {
     final passed = state.passed;
     final color = passed ? AppColors.success : AppColors.warning;
+
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.xl),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
+          constraints: const BoxConstraints(
+            maxWidth: 420,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -338,7 +446,10 @@ class _FinishedView extends StatelessWidget {
               const SizedBox(height: AppSpacing.lg),
               Text(
                 passed ? AppStrings.passedTitle : AppStrings.failedTitle,
-                style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+                style: const TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
               if (passed) ...[
                 const SizedBox(height: AppSpacing.md),
@@ -347,7 +458,9 @@ class _FinishedView extends StatelessWidget {
                   children: [
                     for (var i = 0; i < 3; i++)
                       Icon(
-                        i < state.stars ? Icons.star_rounded : Icons.star_outline_rounded,
+                        i < state.stars
+                            ? Icons.star_rounded
+                            : Icons.star_outline_rounded,
                         size: 36,
                         color: AppColors.warning,
                       ),
@@ -358,16 +471,25 @@ class _FinishedView extends StatelessWidget {
               Text(
                 passed ? AppStrings.passedMessage : AppStrings.failedMessage,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: AppColors.inkSoft),
+                style: const TextStyle(
+                  color: AppColors.inkSoft,
+                ),
               ),
               const SizedBox(height: AppSpacing.xl),
               FilledButton(
                 onPressed: onBack,
-                child: const Text(AppStrings.backToPath),
+                child: const Text(
+                  AppStrings.backToPath,
+                ),
               ),
               if (!passed) ...[
                 const SizedBox(height: AppSpacing.sm),
-                TextButton(onPressed: onRetry, child: const Text(AppStrings.tryAgain)),
+                TextButton(
+                  onPressed: onRetry,
+                  child: const Text(
+                    AppStrings.tryAgain,
+                  ),
+                ),
               ],
             ],
           ),

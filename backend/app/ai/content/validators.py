@@ -117,14 +117,18 @@ class Verdict:
 
 
 def evaluate_candidate(
-    *, stem: str, options: Sequence[str], correct_index: int, evidence_quote: str,
-    source_text: str, solver_index: int | None, stem_vec: Sequence[float],
-    option_vecs: Sequence[Sequence[float]], existing_stem_vecs: Sequence[Sequence[float]],
-    quote_min_chars: int, dup_similarity: float, option_max_similarity: float,
+    *, stem: str, options: Sequence[str], correct_index: int, solver_index: int | None,
+    stem_vec: Sequence[float], option_vecs: Sequence[Sequence[float]],
+    existing_stem_vecs: Sequence[Sequence[float]], dup_similarity: float,
+    option_max_similarity: float, evidence_quote: str | None = None,
+    source_text: str | None = None, quote_min_chars: int = 20,
 ) -> Verdict:
-    """Automatic publication gate. Every check must pass; nothing here calls an LLM."""
+    """Automatic publication gate. Every check must pass; nothing here calls an LLM.
+
+    Grounding is proven by the solver, which sees only the source text. A verbatim quote check
+    runs only when the caller passes `source_text` (small models paraphrase quotes, so the
+    pipeline does not)."""
     shape = check_shape(stem, options, correct_index)
-    grounded = quote_in_source(evidence_quote, source_text, quote_min_chars)
     solved = solver_index is not None and solver_index == correct_index
     max_duplicate_similarity = max(
         (cosine(stem_vec, existing_vec) for existing_vec in existing_stem_vecs),
@@ -140,10 +144,18 @@ def evaluate_candidate(
     )
     distinct = max_pairwise_similarity(option_vecs) < option_max_similarity
     unique = not is_duplicate(stem_vec, existing_stem_vecs, dup_similarity)
+    # Without a source text, "grounded" is what the solver proved: it saw only the source.
+    grounded = (
+        quote_in_source(evidence_quote or "", source_text, quote_min_chars)
+        if source_text is not None else solved
+    )
     checks = {"shape": not shape, "grounded": grounded, "solver_agrees": solved,
               "options_distinct": distinct, "not_duplicate": unique}
     reasons = list(shape)
-    reasons += [name for name, ok in checks.items() if not ok and name != "shape"]
+    reasons += [
+        name for name, ok in checks.items()
+        if not ok and name != "shape" and not (name == "grounded" and source_text is None)
+    ]
     return Verdict(
         all(checks.values()),
         reasons,

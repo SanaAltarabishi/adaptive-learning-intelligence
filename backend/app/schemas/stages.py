@@ -116,6 +116,7 @@ class StageChatOut(BaseModel):
 class StageLessonOut(BaseModel):
     concept_id: str
     status: str = "ready"  # "ready" | "preparing" (content is a raw course excerpt)
+    quality: str = "structured"  # "structured" | "legacy" | "fallback" (see lesson_service)
     title: str
     mode: str
     content: str
@@ -162,5 +163,6 @@ class ReportIn(BaseModel):
 class ReportOut(BaseModel):
     reported: bool
     quarantined: bool
+
 
 

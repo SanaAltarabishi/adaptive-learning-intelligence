@@ -25,7 +25,7 @@ class _Jobs:
     def __init__(self):
         self.calls = []
 
-    def enqueue_concept(self, concept_id, priority=0):
+    def enqueue_lesson(self, concept_id, priority=0):
         self.calls.append(concept_id)
 
 
@@ -48,3 +48,12 @@ def test_cached_lesson_is_returned_without_a_job():
     out = _call({"practice": {"title": "Loops", "content": "Lesson", "sources": []}}, jobs)
     assert (out.status, out.content) == ("ready", "Lesson")
     assert jobs.calls == []
+
+
+
+def test_legacy_lesson_is_shown_and_upgraded_in_background():
+    jobs = _Jobs()
+    row = {"title": "Loops", "content": "old", "sources": [], "quality": "legacy"}
+    out = _call({"practice": row}, jobs)
+    assert (out.status, out.content, out.quality) == ("ready", "old", "legacy")
+    assert jobs.calls == ["k1"]

@@ -1,7 +1,11 @@
-from fastapi import APIRouter, Depends
+import asyncio
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 
 from app.api.deps import (
     get_access,
+    get_change_bus,
     get_content_repo,
     get_jobs_repo,
     get_learning,
@@ -10,6 +14,7 @@ from app.api.deps import (
 )
 from app.core.access import Access
 from app.core.config import get_settings
+from app.core.events import ChangeBus
 from app.core.security import CurrentUser, current_user
 from app.learning.lesson_service import LessonService
 from app.learning.service import LearningService
@@ -35,10 +40,12 @@ def stage_map(course_id: str, user: CurrentUser = Depends(current_user),
               jobs: JobsRepo = Depends(get_jobs_repo),
               access: Access = Depends(get_access)) -> StageMapOut:
     access.course(user.id, course_id)
-    course_status, views, action, prereqs, active_placement = svc.stage_map_fast(user.id, course_id)
+    course_status, views, action, prereqs, placement_pending = svc.stage_map(user.id, course_id)
 
     urgent, ahead = svc.content_requests(course_id, views, prereqs)
-    if active_placement:
+    if placement_pending:
+        # The level test comes first: no stage is generated before it (or its skip), so the
+        # first stage can be built to fit the level.
         urgent, ahead = [], []
 
     prefetch_on = get_settings().stage_prefetch
@@ -81,7 +88,7 @@ def stage_detail(concept_id: str, user: CurrentUser = Depends(current_user),
                  access: Access = Depends(get_access)) -> StageDetailOut:
     access.concept(user.id, concept_id)
     info = repo.concept_info(concept_id)
-    views, _ = svc.stage_map(user.id, info.course_id)
+    _, views, *_ = svc.stage_map(user.id, info.course_id)
     v = next(v for v in views if v.concept_id == concept_id)
     return StageDetailOut(concept_id=v.concept_id, name=v.name, description=v.description,
                           status=v.status, p_known=v.p_known, content_status=v.content_status)
@@ -100,8 +107,49 @@ def stage_lesson(
         title=res.title,
         mode=res.mode,
         status=res.status,
+        quality=res.quality,
         content=res.content,
         sources=[SourceOut(**s) for s in res.sources],
     )
 
 
+@router.get("/courses/{course_id}/stages/events")
+async def stage_events(
+    course_id: str,
+    user: CurrentUser = Depends(current_user),
+    access: Access = Depends(get_access),
+    bus: ChangeBus = Depends(get_change_bus),
+) -> StreamingResponse:
+    """Server-sent events: wakes the client when this course's content changes (worker
+    finished a stage, lesson ready...). Driven by Postgres NOTIFY, so the server does NOT poll
+    the database. Ownership is checked once on connect; the stream is closed after
+    STAGE_EVENTS_MAX_SECONDS so the client reconnects with a fresh token."""
+    await asyncio.to_thread(access.course, user.id, course_id)
+    if not bus.connected:
+        raise HTTPException(status_code=503, detail="Realtime updates unavailable",
+                            headers={"Retry-After": "5"})
+    s = get_settings()
+
+    async def stream():
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + s.stage_events_max_seconds
+        queue = bus.subscribe(course_id)
+        try:
+            yield "retry: 3000\nevent: ready\ndata: {}\n\n"
+            while bus.connected:
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    break
+                try:
+                    await asyncio.wait_for(
+                        queue.get(), timeout=min(s.stage_events_keepalive_seconds, remaining))
+                    yield "event: changed\ndata: {}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": ping\n\n"
+        finally:
+            bus.unsubscribe(course_id, queue)
+
+    return StreamingResponse(
+        stream(), media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

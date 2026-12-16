@@ -2,7 +2,7 @@ from pydantic import BaseModel, Field
 
 
 class PlacementStatusOut(BaseModel):
-    state: str  # unavailable | not_started | active | done | skipped
+    state: str  # unavailable | preparing | not_started | active | done | skipped
     session_id: str | None = None
     max_questions: int = 0
 
@@ -11,21 +11,29 @@ class PlacementQuestionOut(BaseModel):
     id: str
     stem: str
     options: list[str]
+    concept: str = ""
+
+
+class PlacementConceptResultOut(BaseModel):
+    concept_id: str
+    name: str
+    correct: int
+    total: int
+    score: float  # 0..1 (guessing-corrected)
+    p_init: float  # initial BKT probability the stage starts from
 
 
 class PlacementResultOut(BaseModel):
-    placed_out: int  # stages treated as already mastered
-    total: int
-    level: float  # 0..1
+    level: float  # 0..1, mean score of the tested concepts
     correct: int
-    asked: int
+    total: int
+    concepts: list[PlacementConceptResultOut]
 
 
-class PlacementNextOut(BaseModel):
-    phase: str  # preparing | question | done
-    question: PlacementQuestionOut | None = None
-    answered: int
-    max_questions: int
+class PlacementTestOut(BaseModel):
+    session_id: str
+    status: str  # active | done
+    questions: list[PlacementQuestionOut]
     result: PlacementResultOut | None = None
 
 
@@ -34,9 +42,5 @@ class PlacementAnswerIn(BaseModel):
     selected_index: int = Field(ge=0, le=9)
 
 
-class PlacementAnswerOut(BaseModel):
-    correct: bool
-    correct_index: int
-    explanation: str | None
-    done: bool
-    result: PlacementResultOut | None = None
+class PlacementSubmitIn(BaseModel):
+    answers: list[PlacementAnswerIn] = Field(min_length=1, max_length=50)

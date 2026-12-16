@@ -33,26 +33,9 @@ class QuizRepo:
                 return existing
             raise
 
-    def get_session(self, session_id: str) -> dict | None:
-        with self._pool.connection() as c:
-            r = c.execute(f"select {_COLS}, stars from quiz_sessions where id=%s",
-                          (session_id,)).fetchone()
-        return dict(r) if r else None
-
-    def asked_question_ids(self, session_id: str) -> set[str]:
-        with self._pool.connection() as c:
-            rows = c.execute("select question_id::text as q from attempts where session_id=%s",
-                             (session_id,)).fetchall()
-        return {r["q"] for r in rows}
-
-    def session_outcomes(self, session_id: str) -> list[bool]:
-        """Correct/wrong flags of this session in answer order (drives the staircase)."""
-        with self._pool.connection() as c:
-            rows = c.execute("select correct from attempts where session_id=%s "
-                             "order by created_at", (session_id,)).fetchall()
-        return [bool(r["correct"]) for r in rows]
 
     def finish(self, session_id: str, status: str, stars: int) -> None:
         with self._pool.connection() as c:
             c.execute("update quiz_sessions set status=%s, stars=%s, ended_at=now() where id=%s",
                       (status, stars, session_id))
+

@@ -39,3 +39,5 @@ class AppConfig {
 
   static bool get isConfigured => problems.isEmpty;
 }
+
+

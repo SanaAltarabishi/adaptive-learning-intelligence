@@ -1,8 +1,6 @@
 from dataclasses import dataclass
 from enum import Enum
 
-from app.learning.decisions import pick_question, target_difficulty
-
 
 class QuizOutcome(str, Enum):
     CONTINUE = "continue"
@@ -46,12 +44,5 @@ def stars_for(correct: int, total: int) -> int:
         return 0
     ratio = correct / total
     return 3 if ratio >= 0.9 else 2 if ratio >= 0.75 else 1
-
-
-def next_question_id(candidates: list[tuple[str, float]], asked: set[str],
-                     p_known: float) -> str | None:
-    """Adaptive selection: unseen questions only, difficulty tracks current mastery."""
-    pool = [c for c in candidates if c[0] not in asked]
-    return pick_question(pool, target_difficulty(p_known))
 
 

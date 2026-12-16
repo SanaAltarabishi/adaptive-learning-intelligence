@@ -18,10 +18,17 @@ class ParserRegistry:
             DoclingParser(),
         ]
 
+    def warm_up(self) -> None:
+        for p in self._parsers:
+            warm = getattr(p, "warm_up", None)
+            if callable(warm):
+                warm()
+
     def parse(self, path: Path) -> list[Element]:
         for p in self._parsers:
             if p.supports(path):
                 return p.parse(path)
         raise IngestionError(f"Unsupported file type: {path.suffix}")
+
 
 

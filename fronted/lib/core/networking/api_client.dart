@@ -9,12 +9,11 @@ import '../logging/app_logger.dart';
 
 typedef _Send = Future<http.Response> Function(Map<String, String> headers);
 
-/// Thin JSON client for the backend.
+/// Thin JSON client for the backend:
 ///  - adds the Supabase bearer token
-///  - on 401: refreshes the session once and replays the request, else signs out
-///  - on 502/503/504 (GET only): retries once
-///  - maps every failure to an [ApiException] with a user-safe message
-///  - logs one line per request: `GET /courses -> 200 (84 ms)`
+///  - single-flight 401 refresh so parallel requests never race token rotation
+///  - retries 502/503/504 once for idempotent GETs
+///  - surfaces safe backend validation/conflict messages for 400/403/409/422
 class ApiClient {
   ApiClient({
     required http.Client client,
@@ -38,6 +37,7 @@ class ApiClient {
   final String? Function() _accessToken;
   final Future<bool> Function() _refreshSession;
   final Future<void> Function() _onSessionExpired;
+  Future<bool>? _inFlightRefresh;
 
   Future<dynamic> get(String path, {Duration timeout = _defaultTimeout}) =>
       _execute(
@@ -46,6 +46,14 @@ class ApiClient {
         (headers) => _client.get(_uri(path), headers: headers),
         timeout: timeout,
         retryGateway: true,
+      );
+
+  Future<dynamic> delete(String path, {Duration timeout = _defaultTimeout}) =>
+      _execute(
+        'DELETE',
+        path,
+        (headers) => _client.delete(_uri(path), headers: headers),
+        timeout: timeout,
       );
 
   Future<dynamic> post(
@@ -86,7 +94,148 @@ class ApiClient {
         timeout: timeout,
       );
 
+
+  // ------------------------------------------------------------------ streaming
+  /// POST a JSON body and receive newline-delimited JSON events (one object per line).
+  ///
+  /// Auth and the single-flight 401 refresh behave exactly like normal requests. Non-2xx
+  /// answers throw the same safe [ApiException]s. Network chunks are re-assembled into whole
+  /// lines (UTF-8 and line boundaries may fall anywhere inside a chunk). Cancelling the
+  /// subscription closes the connection, which makes the server cancel generation.
+  Stream<Map<String, dynamic>> postJsonLines(
+    String path,
+    Map<String, dynamic> body, {
+    Duration connectTimeout = const Duration(seconds: 60),
+    Duration idleTimeout = const Duration(seconds: 120),
+  }) async* {
+    final response = await _openStream(
+      'POST',
+      path,
+      accept: 'application/x-ndjson',
+      body: body,
+      connectTimeout: connectTimeout,
+    );
+    await for (final line in _lines(response, idleTimeout)) {
+      if (line.trim().isEmpty) continue;
+      try {
+        final decoded = jsonDecode(line);
+        if (decoded is Map<String, dynamic>) yield decoded;
+      } on FormatException {
+        AppLog.w(_tag, 'POST $path: skipped a malformed stream line');
+      }
+    }
+  }
+
+  /// GET a server-sent-events stream and yield the name of every event. Keep-alive comments
+  /// are swallowed. The server closes the stream periodically; the caller reconnects.
+  Stream<String> getEvents(
+    String path, {
+    Duration connectTimeout = const Duration(seconds: 30),
+    Duration idleTimeout = const Duration(seconds: 70),
+  }) async* {
+    final response = await _openStream(
+      'GET',
+      path,
+      accept: 'text/event-stream',
+      connectTimeout: connectTimeout,
+    );
+    var name = 'message';
+    await for (final line in _lines(response, idleTimeout)) {
+      if (line.isEmpty) {
+        yield name;
+        name = 'message';
+      } else if (line.startsWith('event:')) {
+        name = line.substring(6).trim();
+      }
+    }
+  }
+
+  Stream<String> _lines(http.StreamedResponse response, Duration idleTimeout) {
+    return response.stream
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .timeout(
+      idleTimeout,
+      onTimeout: (sink) {
+        sink.addError(const ApiException(
+          AppStrings.errTimeout,
+          kind: ApiErrorKind.timeout,
+        ));
+        sink.close();
+      },
+    ).transform(
+      StreamTransformer<String, String>.fromHandlers(
+        handleError: (error, stackTrace, sink) => sink.addError(
+          error is ApiException
+              ? error
+              : ApiException(
+                  AppStrings.errNetwork,
+                  kind: ApiErrorKind.network,
+                  detail: error.toString(),
+                ),
+          stackTrace,
+        ),
+      ),
+    );
+  }
+
+  Future<http.StreamedResponse> _openStream(
+    String method,
+    String path, {
+    required String accept,
+    required Duration connectTimeout,
+    Map<String, dynamic>? body,
+  }) async {
+    Future<http.StreamedResponse> attempt() async {
+      final request = http.Request(method, _uri(path))
+        ..headers['Accept'] = accept;
+      final token = _accessToken();
+      if (token != null && token.isNotEmpty) {
+        request.headers['Authorization'] = 'Bearer $token';
+      }
+      if (body != null) {
+        request.headers['Content-Type'] = 'application/json';
+        request.body = jsonEncode(body);
+      }
+      try {
+        return await _client.send(request).timeout(connectTimeout);
+      } on TimeoutException {
+        throw const ApiException(AppStrings.errTimeout, kind: ApiErrorKind.timeout);
+      } on Object catch (error) {
+        throw ApiException(
+          AppStrings.errNetwork,
+          kind: ApiErrorKind.network,
+          detail: error.toString(),
+        );
+      }
+    }
+
+    var response = await attempt();
+    if (response.statusCode == 401) {
+      await response.stream.drain<void>();
+      final refreshed = await _refreshOnce();
+      if (refreshed) response = await attempt();
+      if (!refreshed || response.statusCode == 401) {
+        await _onSessionExpired();
+      }
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      _decode(method, path, await http.Response.fromStream(response)); // throws
+    }
+    return response;
+  }
+
   Uri _uri(String path) => Uri.parse('$_baseUrl$path');
+
+  Future<bool> _refreshOnce() {
+    final pending = _inFlightRefresh;
+    if (pending != null) return pending;
+    final future = _refreshSession().whenComplete(() {
+      _inFlightRefresh = null;
+    });
+    _inFlightRefresh = future;
+    return future;
+  }
 
   Future<dynamic> _execute(
     String method,
@@ -99,7 +248,7 @@ class ApiClient {
 
     if (response.statusCode == 401) {
       AppLog.w(_tag, '$method $path -> 401, trying to refresh the session');
-      final refreshed = await _refreshSession();
+      final refreshed = await _refreshOnce();
       if (refreshed) response = await _attempt(method, path, send, timeout);
       if (!refreshed || response.statusCode == 401) {
         await _onSessionExpired();
@@ -174,8 +323,10 @@ class ApiClient {
     final body = utf8.decode(response.bodyBytes, allowMalformed: true);
     final detail = body.length > 400 ? '${body.substring(0, 400)}…' : body;
     AppLog.w(_tag, '$method $path failed: $status $detail');
+    final serverMessage =
+        data is Map<String, dynamic> ? data['message'] as String? : null;
     throw ApiException(
-      _messageFor(status),
+      _messageFor(status, serverMessage),
       kind: _kindFor(status),
       statusCode: status,
       detail: detail,
@@ -191,12 +342,22 @@ class ApiClient {
         _ => ApiErrorKind.unknown,
       };
 
-  static String _messageFor(int status) => switch (status) {
-        401 => AppStrings.errSession,
-        403 => AppStrings.errForbidden,
-        404 => AppStrings.errNotFound,
-        400 || 409 || 422 => AppStrings.errValidation,
-        >= 500 => AppStrings.errServer,
-        _ => AppStrings.errUnknown,
-      };
+  static String _messageFor(int status, String? serverMessage) {
+    final safe = serverMessage?.trim();
+    if (safe != null &&
+        safe.isNotEmpty &&
+        safe.length <= 220 &&
+        const {400, 403, 409, 422}.contains(status)) {
+      return safe;
+    }
+    return switch (status) {
+      401 => AppStrings.errSession,
+      403 => AppStrings.errForbidden,
+      404 => AppStrings.errNotFound,
+      400 || 409 || 422 => AppStrings.errValidation,
+      >= 500 => AppStrings.errServer,
+      _ => AppStrings.errUnknown,
+    };
+  }
 }
+

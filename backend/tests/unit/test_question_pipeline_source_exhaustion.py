@@ -225,5 +225,3 @@ def test_all_covered_facts_stop_without_generation_calls(monkeypatch) -> None:
     assert report.stop_reason == "concept_exhausted"
     assert report.exhaustion_reason == "no_uncovered_facts"
     assert metrics.db_duration_ms == report.db_duration_ms
-
-

@@ -17,6 +17,7 @@ from app.api.deps import (
 )
 from app.core.access import Access
 from app.core.config import get_settings
+from app.core.course_phase import derive_phase
 from app.core.errors import ConflictError, IngestionError
 from app.core.security import CurrentUser, current_user
 from app.repositories.content_repo import ContentRepo
@@ -111,11 +112,12 @@ def delete_course(course_id: str, user: CurrentUser = Depends(current_user),
 @router.get("/courses/{course_id}/status")
 def course_status(course_id: str, user: CurrentUser = Depends(current_user),
                   access: Access = Depends(get_access),
-                  content: ContentRepo = Depends(get_content_repo),
-                  jobs: JobsRepo = Depends(get_jobs_repo)) -> dict:
+                  content: ContentRepo = Depends(get_content_repo)) -> dict:
     access.course(user.id, course_id)
-    info = content.course_status(course_id)
-    return {**(info or {}), "job": jobs.latest_for_course(course_id)}
+    info = content.course_status(course_id)  # one query: status, counts, job
+    if not info:
+        return {"job": None}
+    return {**info, **derive_phase(info)}
 
 
 @router.get("/courses/{course_id}/documents", response_model=list[DocumentOut])

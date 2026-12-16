@@ -120,13 +120,10 @@ def test_reordered_verdict_matches_evaluate_candidate_for_nonduplicate():
         stem=draft["stem"],
         options=draft["options"],
         correct_index=draft["correct_index"],
-        evidence_quote=draft["evidence_quote"],
-        source_text=_SOURCE,
         solver_index=0,
         stem_vec=vectors[0],
         option_vecs=vectors[1:],
         existing_stem_vecs=[],
-        quote_min_chars=5,
         dup_similarity=0.9,
         option_max_similarity=0.9,
     )
@@ -265,5 +262,6 @@ class SimpleConcept:
         self.name = name
         self.description = description
         self.prerequisites = []
+
 
 

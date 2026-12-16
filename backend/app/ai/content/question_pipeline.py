@@ -21,7 +21,6 @@ from app.ai.content.validators import (
     is_duplicate,
     max_pairwise_similarity,
     normalize_for_match,
-    quote_in_source,
     remap_letters,
     validate_explanation,
 )
@@ -32,7 +31,7 @@ log = logging.getLogger(__name__)
 T = TypeVar("T")
 
 GEN_MAX_TOKENS = 900
-GEN_BATCH_MAX_TOKENS = 2200
+GEN_BATCH_MAX_TOKENS = 3000
 SOLVER_MAX_TOKENS = 20
 SOLVER_BATCH_MAX_TOKENS = 60
 _LETTERS = ("A", "B", "C", "D")
@@ -64,6 +63,32 @@ SOLVER_BATCH_SYSTEM = (
     "Answer each multiple-choice question using ONLY the source text. "
     "Return JSON: {\"answers\": [0-3 for each question in exact order]}."
 )
+_QUESTION_PROPS = {
+    "stem": {"type": "string"},
+    "options": {"type": "array", "items": {"type": "string"}, "minItems": 4, "maxItems": 4},
+    "correct_index": {"type": "integer", "minimum": 0, "maximum": 3},
+    "difficulty": {"type": "number"},
+    "evidence_quote": {"type": "string"},
+    "explanation": {"type": "string"},
+}
+_QUESTION_REQUIRED = ["stem", "options", "correct_index", "evidence_quote"]
+# JSON schemas for the model's structured output (Ollama `format`): the reply cannot be malformed
+GEN_SCHEMA = {"type": "object", "properties": _QUESTION_PROPS, "required": _QUESTION_REQUIRED}
+GEN_BATCH_SCHEMA = {
+    "type": "object",
+    "properties": {"questions": {"type": "array", "items": GEN_SCHEMA}},
+    "required": ["questions"],
+}
+SOLVER_SCHEMA = {
+    "type": "object",
+    "properties": {"answer_index": {"type": "integer", "minimum": 0, "maximum": 3}},
+    "required": ["answer_index"],
+}
+SOLVER_BATCH_SCHEMA = {
+    "type": "object",
+    "properties": {"answers": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 3}}},
+    "required": ["answers"],
+}
 DIFFICULTIES = (0.3, 0.5, 0.7)
 QUESTION_ANGLES = (
     "definition",
@@ -327,7 +352,7 @@ class QuestionPipeline:
         request = lambda: self._llm.generate(
             SOLVER_SYSTEM,
             f"Source:\n{source}\n\nQuestion: {d.stem}\nOptions:\n{opts}",
-            json_mode=True,
+            json_mode=SOLVER_SCHEMA,
             max_tokens=SOLVER_MAX_TOKENS,
         )
         raw = (
@@ -357,7 +382,7 @@ class QuestionPipeline:
         ]
         user = f"Source:\n{source}\n\n" + "\n\n".join(blocks)
         request = lambda: self._llm.generate(
-            SOLVER_BATCH_SYSTEM, user, json_mode=True, max_tokens=SOLVER_BATCH_MAX_TOKENS
+            SOLVER_BATCH_SYSTEM, user, json_mode=SOLVER_BATCH_SCHEMA, max_tokens=SOLVER_BATCH_MAX_TOKENS
         )
         raw = (
             await metrics.call_llm("solver", attempt, request, lambda: getattr(self._llm, "last_stats", None))
@@ -601,7 +626,7 @@ class QuestionPipeline:
 
         if is_batch:
             facts_block = "\n".join(f"[{i}] {f.text[:600]}" for i, f in enumerate(facts, 1))
-            system = GEN_BATCH_SYSTEM
+            system, schema = GEN_BATCH_SYSTEM, GEN_BATCH_SCHEMA
             max_tok = min(GEN_BATCH_MAX_TOKENS, 750 * len(facts))
             user = (
                 f"{avoid_prompt}{feedback_prompt}Concept: {concept_name}\n{description}\n"
@@ -610,7 +635,7 @@ class QuestionPipeline:
                 f"Source text:\n{source}"
             )
         else:
-            system = GEN_SYSTEM
+            system, schema = GEN_SYSTEM, GEN_SCHEMA
             max_tok = GEN_MAX_TOKENS
             angle = QUESTION_ANGLES[attempt % len(QUESTION_ANGLES)]
             user = (
@@ -622,7 +647,7 @@ class QuestionPipeline:
             )
 
         try:
-            request = lambda: self._llm.generate(system, user, json_mode=True, max_tokens=max_tok)
+            request = lambda: self._llm.generate(system, user, json_mode=schema, max_tokens=max_tok)
             raw = (
                 await metrics.call_llm("generation", attempt_number, request, lambda: getattr(self._llm, "last_stats", None))
                 if metrics else await request()
@@ -661,11 +686,8 @@ class QuestionPipeline:
             )
             code_verified, code_reasons = await asyncio.to_thread(verify_code_answer, d.stem, d.options, d.correct_index)
             pre_reasons.extend(code_reasons)
-            grounded = quote_in_source(d.evidence_quote, source, self._quote_min)
-            if not grounded:
-                pre_reasons.append("grounded")
             if pre_reasons:
-                pre_rejected.append((d, Verdict(False, pre_reasons, {"shape": not shape, "grounded": grounded}), code_verified))
+                pre_rejected.append((d, Verdict(False, pre_reasons, {"shape": not shape}), code_verified))
             else:
                 prepared.append((d, code_verified))
 
@@ -711,7 +733,7 @@ class QuestionPipeline:
                 reasons = [r for r, ok in (("options_distinct", distinct), ("not_duplicate", unique)) if not ok]
                 v = Verdict(
                     False, reasons,
-                    {"shape": True, "grounded": True, "options_distinct": distinct, "not_duplicate": unique},
+                    {"shape": True, "options_distinct": distinct, "not_duplicate": unique},
                     {"max_duplicate_similarity": max_dup, "max_option_similarity": max_opt},
                 )
                 await self._sink_call(
@@ -737,9 +759,8 @@ class QuestionPipeline:
             for (d, code_verified, stem_vec, opt_vecs), solver_idx in zip(survivors, solver_answers):
                 verdict = evaluate_candidate(
                     stem=d.stem, options=d.options, correct_index=d.correct_index,
-                    evidence_quote=d.evidence_quote, source_text=source,
                     solver_index=solver_idx, stem_vec=stem_vec, option_vecs=opt_vecs,
-                    existing_stem_vecs=existing_vecs, quote_min_chars=self._quote_min,
+                    existing_stem_vecs=existing_vecs,
                     dup_similarity=self._dup, option_max_similarity=self._opt,
                 )
                 status = "active" if verdict.ok else "rejected"
@@ -767,3 +788,4 @@ class QuestionPipeline:
                         first_fail = verdict.reasons[0]
 
         return active, bool(accepted_quotes), first_fail, accepted_quotes or rejected_quotes
+

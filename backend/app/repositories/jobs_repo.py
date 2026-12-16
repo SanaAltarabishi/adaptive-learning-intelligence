@@ -1,6 +1,6 @@
 import json
 
-PRIORITY_PLAN = 15
+PRIORITY_LESSON = 20  # a student is looking at this lesson right now
 PRIORITY_QUESTIONS = 10
 PRIORITY_PREFETCH = 1
 
@@ -74,6 +74,24 @@ class JobsRepo:
                 c, concept_id, priority, {"difficulty": difficulty, "topup": topup}
             )
 
+    def enqueue_lesson(self, concept_id: str, priority: int = PRIORITY_LESSON) -> str | None:
+        """Lesson-only job (no question generation, no concept status change). One active per concept."""
+        with self._pool.connection() as c:
+            c.execute("select pg_advisory_xact_lock(hashtext(%s))", (f"lesson:{concept_id}",))
+            r = c.execute(
+                "select id::text from jobs where kind='generate_lesson' "
+                "and payload->>'concept_id'=%s and status in ('queued','running') limit 1",
+                (str(concept_id),),
+            ).fetchone()
+            if r:
+                return None
+            ins = c.execute(
+                "insert into jobs (kind, payload, priority) values "
+                "('generate_lesson', %s::jsonb, %s) returning id",
+                (json.dumps({"concept_id": str(concept_id)}), priority),
+            ).fetchone()
+        return str(ins["id"])
+
     def enqueue_placement_probe(self, concept_id: str, priority: int = 0) -> str | None:
         with self._pool.connection() as c:
             return self._add_concept_job(c, concept_id, priority, {"placement_probe": True})
@@ -97,40 +115,6 @@ class JobsRepo:
                     queued_ids.append(str(concept_id))
         return queued_ids
 
-    def enqueue_plan(self, user_id: str, course_id: str, payload: dict) -> str:
-        lock_key = f"plan:{user_id}:{course_id}"
-        with self._pool.connection() as c:
-            c.execute("select pg_advisory_xact_lock(hashtext(%s))", (lock_key,))
-            r = c.execute(
-                "select id::text from jobs where kind='generate_plan' "
-                "and payload->>'course_id'=%s and payload->>'user_id'=%s "
-                "and status in ('queued','running') limit 1",
-                (str(course_id), str(user_id)),
-            ).fetchone()
-            if r:
-                return str(r["id"])
-            ins = c.execute(
-                "insert into jobs (kind, payload, priority) values "
-                "('generate_plan', %s::jsonb, %s) returning id",
-                (json.dumps(payload), PRIORITY_PLAN),
-            ).fetchone()
-        return str(ins["id"])
-
-    def plan_job_state(self, user_id: str, course_id: str) -> tuple[bool, str | None]:
-        with self._pool.connection() as c:
-            r = c.execute(
-                "select status, last_error from jobs where kind='generate_plan' "
-                "and payload->>'course_id'=%s and payload->>'user_id'=%s "
-                "order by created_at desc limit 1",
-                (str(course_id), str(user_id)),
-            ).fetchone()
-        if not r:
-            return False, None
-        if r["status"] in ("queued", "running"):
-            return True, None
-        if r["status"] == "failed":
-            return False, r["last_error"]
-        return False, None
 
     def claim_next(self) -> dict | None:
         with self._pool.connection() as c:
@@ -184,15 +168,5 @@ class JobsRepo:
                 "(select id::text from concepts where course_id=%s))",
                 (course_id, course_id),
             ).rowcount
-
-    def latest_for_course(self, course_id: str) -> dict | None:
-        with self._pool.connection() as c:
-            r = c.execute(
-                "select id::text, status, attempts, last_error from jobs "
-                "where kind='process_course' and payload->>'course_id' = %s "
-                "order by created_at desc limit 1",
-                (course_id,),
-            ).fetchone()
-        return dict(r) if r else None
 
 

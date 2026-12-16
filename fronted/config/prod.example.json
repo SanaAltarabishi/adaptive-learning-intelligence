@@ -1,5 +1,5 @@
 {
-  "SUPABASE_URL": "https://umwsfkykcxobnbatswkg.supabase.co",
-  "SUPABASE_ANON_KEY": "sb_publishable_j2Fh8-Amj8FZ77VwvE2HgQ_U7rQG7HP",
+  "SUPABASE_URL": "https://PROJECT_REF.supabase.co",
+  "SUPABASE_ANON_KEY": "PUBLIC_ANON_OR_PUBLISHABLE_KEY",
   "API_BASE_URL": "https://api.your-domain.com/api/v1"
 }

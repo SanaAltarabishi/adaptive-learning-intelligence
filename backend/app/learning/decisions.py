@@ -17,11 +17,6 @@ class Action:
     concept_id: str | None = None
 
 
-def target_difficulty(p_known: float) -> float:
-    """Adaptive assessment: harder questions as mastery grows, clamped to [0.1, 0.9]."""
-    return min(0.9, max(0.1, p_known))
-
-
 def choose_next(stages: list[Stage], due_review_concepts: list[str]) -> Action:
     """Deterministic policy: due review > unfinished stage > first available stage > done."""
     mastered = {s.concept_id for s in stages if s.status == StageStatus.MASTERED}

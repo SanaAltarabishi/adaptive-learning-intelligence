@@ -30,6 +30,9 @@ class IngestionPipeline:
         self._debug_enabled = debug_enabled
         self._debug_output_failed = False
 
+    def warm_up(self) -> None:
+        self._parsers.warm_up()
+
     def _debug_print(self, *values: object) -> None:
         if not self._debug_enabled or self._debug_output_failed:
             return
@@ -209,5 +212,6 @@ class IngestionPipeline:
         return await asyncio.to_thread(
             self.ingest_file, path, course_id, title, source_uri
         )
+
 
 

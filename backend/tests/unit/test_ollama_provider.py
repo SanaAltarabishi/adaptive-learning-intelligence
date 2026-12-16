@@ -88,3 +88,21 @@ def test_lifespan_clears_provider_caches_and_allows_recreation(monkeypatch):
         asyncio.run(deps.close_llm_providers())
 
 
+
+
+
+def test_json_schema_is_sent_as_the_format_constraint(monkeypatch):
+    clients.clear()
+    monkeypatch.setattr("app.ai.llm.ollama_provider.httpx.AsyncClient", FakeAsyncClient)
+    provider = OllamaProvider("http://ollama:11434", "model", 10)
+    schema = {"type": "object", "properties": {"x": {"type": "integer"}}, "required": ["x"]}
+
+    async def go():
+        await provider.generate("s", "u", json_mode=schema)
+        await provider.generate("s", "u", json_mode=True)
+        await provider.generate("s", "u")
+        await provider.aclose()
+
+    asyncio.run(go())
+    sent = [payload for _, payload in clients[0].posts]
+    assert sent[0]["format"] == schema and sent[1]["format"] == "json" and "format" not in sent[2]

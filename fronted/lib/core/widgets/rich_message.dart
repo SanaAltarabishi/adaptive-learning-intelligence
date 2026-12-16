@@ -10,27 +10,47 @@ const _codeFonts = ['Consolas', 'Menlo', 'Courier New', 'monospace'];
 snippets (lines starting with `>>>`, up to the next blank line), because small models
  often forget the fences. Stateless on purpose; the only state is the copy snackbar.
 */
-class RichMessage extends StatelessWidget {
+class RichMessage extends StatefulWidget {
   const RichMessage(this.text, {super.key, this.style, this.selectable = true});
-
   final String text;
   final TextStyle? style;
   final bool selectable;
 
   @override
+  State<RichMessage> createState() => _RichMessageState();
+}
+
+class _RichMessageState extends State<RichMessage> {
+  late List<_Block> _blocks;
+  @override
+  void initState() {
+    super.initState();
+    _blocks = _parse(widget.text); // Parse only once on init
+  }
+
+  @override
+  void didUpdateWidget(covariant RichMessage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Only re-parse if the text actually changed
+    if (oldWidget.text != widget.text) {
+      _blocks = _parse(widget.text);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final base = DefaultTextStyle.of(context).style.merge(style);
-    final blocks = _parse(text);
+    final base = DefaultTextStyle.of(context).style.merge(widget.style);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        for (final block in blocks)
+        for (final block in _blocks)
           switch (block) {
-            _CodeBlock() => _CodeCard(code: block.code, language: block.language),
+            _CodeBlock() =>
+              _CodeCard(code: block.code, language: block.language),
             _TextBlock() => Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2),
-                child: selectable
+                child: widget.selectable
                     ? SelectableText.rich(_inline(block.text, base))
                     : Text.rich(_inline(block.text, base)),
               ),
@@ -60,7 +80,8 @@ List<_Block> _parse(String raw) {
   for (final match in fence.allMatches(raw)) {
     _addProse(blocks, raw.substring(cursor, match.start));
     final code = (match.group(2) ?? '').trimRight();
-    if (code.isNotEmpty) blocks.add(_CodeBlock(code, (match.group(1) ?? '').trim()));
+    if (code.isNotEmpty)
+      blocks.add(_CodeBlock(code, (match.group(1) ?? '').trim()));
     cursor = match.end;
   }
   _addProse(blocks, raw.substring(cursor));
@@ -97,8 +118,10 @@ void _addProse(List<_Block> out, String segment) {
 
 TextSpan _inline(String raw, TextStyle base) {
   final text = raw
-      .replaceAllMapped(RegExp(r'^#{1,6}\s+(.+)$', multiLine: true), (m) => '**${m[1]}**')
-      .replaceAllMapped(RegExp(r'^(\s*)[-*] ', multiLine: true), (m) => '${m[1]}• ');
+      .replaceAllMapped(
+          RegExp(r'^#{1,6}\s+(.+)$', multiLine: true), (m) => '**${m[1]}**')
+      .replaceAllMapped(
+          RegExp(r'^(\s*)[-*] ', multiLine: true), (m) => '${m[1]}• ');
   final pattern = RegExp(r'`([^`\n]+)`|\*\*([^*\n]+)\*\*');
   final spans = <InlineSpan>[];
   var cursor = 0;
@@ -153,7 +176,8 @@ class _CodeCard extends StatelessWidget {
               children: [
                 Text(
                   language.isEmpty ? 'code' : language,
-                  style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                  style:
+                      const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
                 ),
                 const Spacer(),
                 IconButton(

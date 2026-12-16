@@ -31,6 +31,15 @@ class PlacementRepo:
                           (session_id,)).fetchone()
         return dict(r) if r else None
 
+    def items(self, course_id: str) -> list[dict]:
+        """The frozen test of the course, in order. Empty until the course finished generating it."""
+        with self._pool.connection() as c:
+            rows = c.execute(
+                "select position, concept_id::text as concept_id, question_id::text as question_id "
+                "from placement_items where course_id=%s order by position", (course_id,)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
     def create(self, user_id: str, course_id: str, state: dict) -> dict:
         try:
             with self._pool.connection() as c:
@@ -45,26 +54,39 @@ class PlacementRepo:
                 return existing
             raise
 
-    def save(self, session_id: str, state: dict, expected_version: int) -> int:
-        """Optimistic lock: a stale or duplicated request becomes a 409, never a double step."""
+    def submit(self, session_id: str, user_id: str, course_id: str, state: dict, level: float,
+               results: list, expected_version: int) -> None:
+        """Result and session in ONE transaction. The version check makes a duplicated or
+        concurrent submit a ConflictError, never a second result."""
         with self._pool.connection() as c:
-            r = c.execute(
-                "update placement_sessions set state=%s::jsonb, version=version+1 "
-                "where id=%s and version=%s and status='active' returning version",
-                (json.dumps(state), session_id, expected_version)).fetchone()
-        if not r:
-            raise ConflictError("This placement step was already processed. Reload and continue.")
-        return int(r["version"])
+            with c.transaction():
+                done = c.execute(
+                    "update placement_sessions set state=%s::jsonb, level=%s, status='done', "
+                    "version=version+1, ended_at=now() where id=%s and version=%s and "
+                    "status='active' returning id", (json.dumps(state), level, session_id,
+                                                      expected_version)).fetchone()
+                if not done:
+                    raise ConflictError("This placement test was already submitted.")
+                for r in results:
+                    c.execute(
+                        "insert into placement_concept_results (user_id, course_id, concept_id, "
+                        "session_id, tested, correct, total, score, p_init) "
+                        "values (%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                        "on conflict (user_id, concept_id) do update set session_id=excluded.session_id, "
+                        "tested=excluded.tested, correct=excluded.correct, total=excluded.total, "
+                        "score=excluded.score, p_init=excluded.p_init, created_at=now()",
+                        (user_id, course_id, r.concept_id, session_id, r.tested, r.correct,
+                         r.total, r.score, r.p_init))
 
-    def finish(self, session_id: str, state: dict, level: float, expected_version: int) -> None:
+    def results(self, user_id: str, course_id: str) -> list[dict]:
         with self._pool.connection() as c:
-            r = c.execute(
-                "update placement_sessions set state=%s::jsonb, level=%s, status='done', "
-                "version=version+1, ended_at=now() where id=%s and version=%s and "
-                "status='active' returning id", (json.dumps(state), level, session_id,
-                                                  expected_version)).fetchone()
-        if not r:
-            raise ConflictError("This placement step was already processed. Reload and continue.")
+            rows = c.execute(
+                "select r.concept_id::text as concept_id, k.name, r.tested, r.correct, r.total, "
+                "r.score, r.p_init from placement_concept_results r "
+                "join concepts k on k.id = r.concept_id "
+                "where r.user_id=%s and r.course_id=%s order by k.order_index, k.name",
+                (user_id, course_id)).fetchall()
+        return [dict(r) for r in rows]
 
     def skip(self, user_id: str, course_id: str) -> None:
         """Marks the running test as skipped, or records a skip if none was started."""

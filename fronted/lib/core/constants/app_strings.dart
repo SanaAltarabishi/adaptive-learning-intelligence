@@ -64,11 +64,11 @@ abstract final class AppStrings {
       'The API is not reachable at $baseUrl. Is the server running, and does '
       'this device use the right address?';
 
-  // Courses (student)
+  // Courses
   static const welcomeBack = 'Welcome back';
-  static const yourCourses = 'Your courses';
   static const noCourses = 'No courses yet';
-  static const noCoursesHint = 'Courses will appear here once an admin adds them.';
+  static const noCoursesHint =
+      'Create a course, upload your files, and learn from your own material.';
   static const courseReady = 'Ready';
   static const courseProcessing = 'Preparing roadmap…';
   static const courseFailed = 'Processing failed';
@@ -101,7 +101,14 @@ abstract final class AppStrings {
   static const statusMastered = 'Mastered';
   static const statusPreparing = 'Preparing questions';
 
-  // Stage / tutor
+  // Stage / lesson / tutor
+  static const lessonTitle = 'Quick lesson';
+  static const lessonUpgrading = 'A fuller lesson with objectives and examples is being prepared…';
+  static const lessonSources = 'Sources';
+  static const lessonLoading = 'Preparing a short lesson from your material…';
+  static const lessonDraft =
+      'This is an excerpt from your material. The explanation is still being prepared…';
+  static const askAboutConcept = 'Ask about this concept';
   static const startQuiz = 'Start quiz';
   static const resumeQuiz = 'Continue quiz';
   static const retakeQuiz = 'Take quiz again';
@@ -118,9 +125,12 @@ abstract final class AppStrings {
     'What should I remember for the quiz?',
   ];
   static const chatThinking = 'Tutor is thinking…';
+  static const chatStop = 'Stop';
+  static const chatRetry = 'Retry';
+  static const chatStopped = 'Stopped.';
   static String masteryEstimate(int percent) => 'Estimated mastery: $percent%';
 
-  // Quiz
+  // Quiz & hints
   static const quizTitle = 'Quiz';
   static const submitAnswer = 'Submit answer';
   static const nextQuestion = 'Next question';
@@ -136,7 +146,38 @@ abstract final class AppStrings {
   static const tryAgain = 'Try again';
   static const reportIssue = 'Report a problem with this question';
   static const startingQuiz = 'Starting your quiz…';
+  static const askTutorInQuiz = 'Ask tutor for a hint';
+  static const askTutorHintNote =
+      'While this question is open, your tutor gives hints without revealing the answer.';
   static String questionNumber(int n) => 'Question $n';
+  static String masteryDelta(int beforePct, int afterPct) =>
+      'Estimated mastery: $beforePct% -> $afterPct% (BKT)';
+
+  // Study plan
+  static const learningPlan = 'Study Plan';
+  static const planGenerating = 'Building your study plan…';
+  static const planEmpty = 'Generate a personalized study plan for this course.';
+  static const generatePlan = 'Generate study plan';
+  static const acceptPlan = 'Approve this plan';
+  static const revisePlan = 'Revise plan';
+  static const planActive = 'Approved plan';
+  static const planGoalHint = 'Learning goal (optional, e.g. exam prep)';
+  static const planMinutesHint = 'Daily study minutes (optional, e.g. 25)';
+  static const planChangeHint =
+      'What would you like to change? (e.g. "spend more time on loops")';
+  static String planMinutes(int minutes) => '$minutes min';
+
+  // Progress & history
+  static const progressTitle = 'Progress & History';
+  static const statAnswers = 'Answers';
+  static const statCorrect = 'Correct';
+  static const statAccuracy = 'Accuracy';
+  static const statStreak = 'Streak';
+  static const weakAreasTitle = 'Areas that need revision';
+  static const noWeakAreas = 'None right now';
+  static const skillMasteryTitle = 'Skill mastery (BKT estimates)';
+  static const attemptHistoryTitle = 'Answer history';
+  static const noAttemptsYet = 'No answers recorded in this course yet.';
 
   // Report
   static const reportTitle = 'Report this question';
@@ -148,9 +189,14 @@ abstract final class AppStrings {
   static const reportReasonOffTopic = 'Off topic for this stage';
   static const reportReasonOther = 'Something else';
 
-  // Admin
-  static const adminDashboard = 'Admin';
-  static const adminCourses = 'Courses';
+  // Course management
+  static const myCourses = 'My courses';
+  static const creatingCourse = 'Creating your course…';
+  static const emptyCoursesTitle = 'Start your first course';
+  static const emptyCoursesCta = 'Create a course';
+  static const emptyStep1 = 'Upload your lessons or notes';
+  static const emptyStep2 = 'Take a short level check';
+  static const emptyStep3 = 'Learn stage by stage with a tutor';
   static const newCourse = 'New course';
   static const courseTitleLabel = 'Course title';
   static const courseCreated = 'Course created.';
@@ -162,8 +208,6 @@ abstract final class AppStrings {
       'Uploading $index of $total: $name';
   static const copy = 'Copy';
   static const copied = 'Copied';
-  static String stageCompleted(int stars) =>
-      stars > 0 ? 'Stage completed! ${'★' * stars}' : 'Stage completed!';
   static const startingProcessing = 'Starting processing…';
   static String uploadFileFailed(String name, String reason) =>
       'Could not upload $name: $reason';
@@ -181,4 +225,40 @@ abstract final class AppStrings {
   static String courseCount(int n) => n == 1 ? '1 course' : '$n courses';
   static String jobSummary(String status, int attempts) =>
       '$status · attempt $attempts';
+
+  // Files and course management
+  static const courseEmpty = 'No files yet';
+  static const manageCourse = 'Manage course';
+  static const filesTitle = 'Files';
+  static const noFiles = 'No files uploaded yet.';
+  static String fileCount(int n) => n == 1 ? '1 file' : '$n files';
+  static const deleteFile = 'Delete file';
+  static const deleteFileTitle = 'Delete this file?';
+  static const deleteFileBody =
+      'The file is removed from this course. Reprocess the course to rebuild the roadmap without it.';
+  static const fileDeleted = 'File deleted.';
+  static const deleteCourse = 'Delete course';
+  static const deleteCourseTitle = 'Delete this course?';
+  static const deleteCourseBody =
+      'The course, its files, stages, questions and your progress are removed for good.';
+  static const courseDeleted = 'Course deleted.';
+
+  // Placement test
+  static const placementTitle = 'Find your level';
+  static const placementIntro =
+      'Answer a few questions so we can start where you are. It takes about a minute.';
+  static const placementStart = 'Start the level test';
+  static const placementResume = 'Continue placement test';
+  static const placementSkip = 'Skip, start from the beginning';
+  static const placementPreparing = 'Preparing your question…';
+  static const placementPreparingHint =
+      'We are creating questions from your material. This can take a moment.';
+  static String placementProgress(int n, int max) =>
+      max > 0 ? 'Question $n of up to $max' : 'Question $n';
+  static const placementDoneTitle = 'All set!';
+  static const placementDoneStart =
+      'Every stage still starts from the beginning. Your level only sets how hard the first questions are.';
+  static const placementContinue = 'Next';
+  static const placementFinish = 'See my path';
+  static const placementBack = 'Start learning';
 }

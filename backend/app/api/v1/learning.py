@@ -21,9 +21,8 @@ def profile(course_id: str, user: CurrentUser = Depends(current_user),
             access: Access = Depends(get_access)) -> CourseProfileOut:
     """Student Knowledge Profile + Notebook-inspired stats, streak, weak areas and history."""
     access.course(user.id, course_id)
-    concepts = repo.concepts(course_id)
-    mastery = repo.mastery(user.id, course_id)
-    mastered = repo.mastered_ids(user.id, course_id)
+    bundle = repo.stage_map_bundle(user.id, course_id)  # concepts + mastery in one query
+    concepts, mastery, mastered = bundle["concepts"], bundle["mastery"], bundle["mastered"]
     history = repo.attempt_history(user.id, course_id, limit=50)
     p_init = get_settings().bkt_p_init
 
@@ -62,3 +61,4 @@ def profile(course_id: str, user: CurrentUser = Depends(current_user),
         concepts=concept_items,
         history=[AttemptHistoryOut(**h) for h in history],
     )
+

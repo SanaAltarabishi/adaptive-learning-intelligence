@@ -1,7 +1,6 @@
 import random
 
 from app.learning.bkt import BKTParams, update_mastery, update_mastery_weighted
-from app.learning.placement import PlacementState, decide, lookahead, next_probe, record
 from app.learning.quiz import QuizOutcome, QuizPolicy, evaluate_session
 from app.learning.sm2 import ReviewState, quality_from_session, review
 from app.learning.stages import StageStatus, compute_stages
@@ -60,34 +59,6 @@ def test_sm2_once_per_session_does_not_explode_interval():
 def test_failed_session_resets_review():
     s = review(ReviewState(2.5, 6, 2), quality_from_session(2, 6, False))
     assert s.repetitions == 0 and s.interval_days == 1
-
-
-def test_placement_finds_frontier_in_few_questions():
-    order = [f"c{i}" for i in range(16)]
-    knows_up_to = 9                      # knows c0..c8
-    st, asked = PlacementState(order), 0
-    while (cid := next_probe(st)) is not None:
-        assert set(lookahead(st)) <= set(order)
-        record(st, cid, order.index(cid) < knows_up_to)
-        asked += 1
-    assert asked <= 6
-    res = decide(st)
-    assert max(res.priors.values()) <= 0.9
-    assert 0 < len(res.placed_out) <= knows_up_to                # never beyond what they know
-    assert len(res.placed_out) < len(order)                      # never the whole course
-
-
-def test_lucky_guess_is_caught_by_the_confirmation_question():
-    order = [f"c{i}" for i in range(16)]
-    st = PlacementState(order)
-    mid = next_probe(st)
-    record(st, mid, True)                              # lucky guess on the middle concept
-    while (cid := next_probe(st)) is not None:
-        if cid == mid:
-            record(st, cid, False)                     # confirmation fails: it was a guess
-        else:
-            record(st, cid, False)                     # and the student knows nothing else
-    assert decide(st).placed_out == ()
 
 
 # ------------------------------------------------------------------ difficulty & review
