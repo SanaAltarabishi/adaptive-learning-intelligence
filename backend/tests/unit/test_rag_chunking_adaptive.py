@@ -368,3 +368,5 @@ def test_registry_prefers_plain_html_and_docling_parsers_by_extension(monkeypatc
         elements = registry.parse(Path(f"document{suffix}"))
         assert elements[0].content == parser_name
         assert parser_names[-1] == parser_name
+
+

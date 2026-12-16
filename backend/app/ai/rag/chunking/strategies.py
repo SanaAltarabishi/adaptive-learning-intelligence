@@ -343,3 +343,5 @@ def _chunk_atomic_text(e: Element, max_chars: int) -> list[Chunk]:
 
 def chunk_atomic(e: Element) -> list[Chunk]:
     return [Chunk(e.content, e.type, e.heading_path, e.page, dict(e.metadata))]
+
+

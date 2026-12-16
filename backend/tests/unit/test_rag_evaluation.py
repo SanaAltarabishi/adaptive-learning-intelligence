@@ -610,3 +610,5 @@ def test_runner_validation_error_includes_one_based_row_index(
 
     with pytest.raises(ValueError, match="dataset row 2"):
         run_eval.main(str(dataset_path))
+
+

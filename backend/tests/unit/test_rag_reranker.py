@@ -61,3 +61,5 @@ def test_score_remains_a_backward_compatible_rrf_alias():
     chunk.score = 0.84
 
     assert chunk.rrf_score == 0.84
+
+

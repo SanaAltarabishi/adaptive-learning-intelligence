@@ -45,3 +45,5 @@ class LLMUnavailableError(AppError):
 class IngestionError(AppError):
     status_code = 422
     code = "ingestion_failed"
+
+

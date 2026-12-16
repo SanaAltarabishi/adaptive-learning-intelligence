@@ -15,9 +15,9 @@ def client(user):
     return TestClient(app)
 
 
-def test_me_returns_id_and_role():
-    r = client(CurrentUser("u1", "admin")).get("/api/v1/auth/me")
-    assert r.status_code == 200 and r.json() == {"id": "u1", "role": "admin"}
+def test_me_returns_id_and_email_but_no_role():
+    r = client(CurrentUser("u1", "a@b.co")).get("/api/v1/auth/me")
+    assert r.status_code == 200 and r.json() == {"id": "u1", "email": "a@b.co"}
 
 
 def test_me_without_token_is_rejected():

@@ -97,3 +97,5 @@ class ChunkRouter:
         first.metadata["source_content_types"] = ["text", ContentType.CODE.value]
         if text_element.metadata:
             first.metadata["associated_text_metadata"] = dict(text_element.metadata)
+
+

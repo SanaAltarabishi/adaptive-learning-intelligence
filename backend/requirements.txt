@@ -11,3 +11,5 @@ PyJWT[crypto]>=2.9
 docling>=2.157
 llama-index-core>=0.12
 sentence-transformers>=3.0
+numpy
+beautifulsoup4

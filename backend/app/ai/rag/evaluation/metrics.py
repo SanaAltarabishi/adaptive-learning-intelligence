@@ -230,3 +230,5 @@ def citation_recall(
                     )
                 )
     return cited / total if total else None
+
+

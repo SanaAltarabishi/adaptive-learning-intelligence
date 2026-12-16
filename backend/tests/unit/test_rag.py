@@ -100,3 +100,5 @@ def test_metrics():
     rel = [{"b"}, {"z"}]
     assert hit_rate_at_k(res, rel, 2) == 0.5
     assert mrr(res, rel) == 0.25
+
+

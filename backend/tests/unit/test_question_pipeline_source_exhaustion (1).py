@@ -17,7 +17,7 @@ class FakeLLM:
         self.response = response
         self.prompts: list[str] = []
 
-    async def generate(self, system: str, prompt: str, *, json_mode: bool = False) -> str:
+    async def generate(self, system: str, prompt: str, *, json_mode: bool = False, **_) -> str:
         self.prompts.append(prompt)
         return self.response
 
@@ -225,3 +225,5 @@ def test_all_covered_facts_stop_without_generation_calls(monkeypatch) -> None:
     assert report.stop_reason == "concept_exhausted"
     assert report.exhaustion_reason == "no_uncovered_facts"
     assert metrics.db_duration_ms == report.db_duration_ms
+
+

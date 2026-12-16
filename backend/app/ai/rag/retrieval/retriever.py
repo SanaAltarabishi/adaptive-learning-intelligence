@@ -24,3 +24,5 @@ class HybridRetriever:
         log.info("retrieved %d candidates -> %d after rerank (concept=%s)",
                  len(found), len(result), concept_id)
         return result
+
+

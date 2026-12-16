@@ -11,7 +11,7 @@ class StubLLM:
     def __init__(self, answer_index):
         self._response = json.dumps({"answer_index": answer_index})
 
-    async def generate(self, system, user, json_mode=False):
+    async def generate(self, system, user, json_mode=False, **_):
         return self._response
 
 
@@ -20,7 +20,7 @@ class PipelineLLM:
         self._draft = draft
         self.solver_calls = 0
 
-    async def generate(self, system, user, json_mode=False):
+    async def generate(self, system, user, json_mode=False, **_):
         if system.startswith("You write ONE"):
             return json.dumps(self._draft)
 
@@ -295,3 +295,5 @@ def test_processing_metrics_capture_candidate_rejection_reason():
     assert metrics.accepted_count == 0
     assert metrics.rejected_count == 1
     assert metrics.rejection_reasons["grounded"] == 1
+
+

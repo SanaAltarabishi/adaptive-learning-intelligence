@@ -23,3 +23,5 @@ class ParserRegistry:
             if p.supports(path):
                 return p.parse(path)
         raise IngestionError(f"Unsupported file type: {path.suffix}")
+
+

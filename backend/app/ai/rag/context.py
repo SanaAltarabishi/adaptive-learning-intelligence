@@ -34,3 +34,4 @@ def assemble_context(chunks: list[RetrievedChunk], max_chars: int,
     return "\n\n".join(parts), sources
 #بجهز ال context يلي لح ينبعت لل LLM من ال RAG
 # RAG Retrieval → Context Assembly → LLM → Answer with Citations
+

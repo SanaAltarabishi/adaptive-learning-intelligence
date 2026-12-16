@@ -2,7 +2,6 @@ import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
-
 import psycopg
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -10,7 +9,19 @@ from fastapi.responses import JSONResponse
 from psycopg_pool import PoolTimeout
 
 from app.api.deps import close_llm_providers, get_generation_llm, get_llm
-from app.api.v1 import admin, auth, health, learning, quiz, reports, stage_chat, stages, tutor
+from app.api.v1 import (
+    auth,
+    courses,
+    health,
+    learning,
+    placement,
+    plans,
+    quiz,
+    reports,
+    stage_chat,
+    stages,
+    tutor,
+)
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.logging import setup_logging
@@ -30,12 +41,13 @@ async def lifespan(_: FastAPI):
         await close_llm_providers()
 
 
-app = FastAPI(title="Adaptive Learning Intelligence", version="0.2.0",
+app = FastAPI(title="Adaptive Learning Intelligence", version="0.3.0",
               lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins.split(","),
                    allow_methods=["*"], allow_headers=["*"])
 for r in (health.router, auth.router, tutor.router, stages.router, quiz.router,
-          stage_chat.router, reports.router, learning.router, admin.router):
+          stage_chat.router, reports.router, learning.router, placement.router,
+          courses.router, plans.router):
     app.include_router(r, prefix="/api/v1")
 
 

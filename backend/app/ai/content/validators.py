@@ -1,3 +1,4 @@
+import difflib
 import math
 import re
 import unicodedata
@@ -8,6 +9,11 @@ BANNED_OPTION_PATTERNS = [
     "all of the above", "none of the above", "both a and b", "all of these",
     "كل ما سبق", "جميع ما سبق", "لا شيء مما سبق", "جميع الاجابات", "كل الاجابات",
 ]
+_LETTERS = ("A", "B", "C", "D")
+_POS_RE = re.compile(
+    r"(?i:option|choice|answer)\s*\(?([A-D])\)?\s*(?i:is|was)\s*(?i:the\s*)?(?i:correct|right)"
+)
+_POS2_RE = re.compile(r"(?i:correct (?:answer|option|choice) is)\s*\(?([A-D])\b")
 
 
 def normalize_for_match(text: str) -> str:
@@ -43,6 +49,39 @@ def is_duplicate(vec: Sequence[float], existing: Sequence[Sequence[float]], max_
     return any(cosine(vec, e) >= max_sim for e in existing)
 
 
+def remap_letters(text: str, mapping: dict[str, str]) -> str:
+    """After shuffling options, rewrite option-letter references in an explanation."""
+    if not text:
+        return text
+
+    def _sub(match: re.Match[str]) -> str:
+        letter = match.group(2).upper()
+        return match.group(1) + mapping.get(letter, letter)
+
+    text = re.sub(
+        r"\b((?i:correct (?:answer|option|choice) is|answer is|option is|choice is)\s*\(?)([A-D])\b",
+        _sub,
+        text,
+    )
+    return re.sub(r"\b((?i:option|choice|answer)\s*\(?)([A-D])\b", _sub, text)
+
+
+def validate_explanation(explanation: str, correct_index: int) -> list[str]:
+    """Notebook Layer 6: ensure explanation does not name a different option letter as correct."""
+    if not explanation or not 0 <= correct_index < len(_LETTERS):
+        return []
+    key = _LETTERS[correct_index]
+    reasons: list[str] = []
+    for rx in (_POS_RE, _POS2_RE):
+        for match in rx.finditer(explanation):
+            if match.group(1).upper() != key:
+                reasons.append("explanation_contradicts_key")
+                return reasons
+    if re.search(rf"(?i:option|choice)\s*\(?{key}\)?\s*(?i:is|was)\s*(?i:incorrect|wrong)", explanation):
+        reasons.append("explanation_calls_key_wrong")
+    return reasons
+
+
 def check_shape(stem: str, options: Sequence[str], correct_index: int) -> list[str]:
     reasons: list[str] = []
     if not 0 <= correct_index < len(options):
@@ -56,6 +95,13 @@ def check_shape(stem: str, options: Sequence[str], correct_index: int) -> list[s
         if any(normalize_for_match(p) in n for p in BANNED_OPTION_PATTERNS):
             reasons.append("banned_option_phrase")
             break
+    if "```" not in stem:
+        for i in range(len(norm)):
+            for j in range(i + 1, len(norm)):
+                if len(norm[i]) > 8 and len(norm[j]) > 8:
+                    if difflib.SequenceMatcher(None, norm[i], norm[j]).ratio() > 0.92:
+                        reasons.append("near_duplicate_options")
+                        break
     correct = norm[correct_index]
     if correct and len(correct) >= 12 and correct in normalize_for_match(stem):
         reasons.append("answer_leaked_in_stem")

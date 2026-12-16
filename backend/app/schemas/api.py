@@ -19,18 +19,18 @@ class AskResponse(BaseModel):
     sources: list[SourceOut]
 
 
-class AnswerRequest(BaseModel):
-    question_id: str
-    selected_index: int = Field(ge=0, le=9)
+# class AnswerRequest(BaseModel):
+#     question_id: str
+#     selected_index: int = Field(ge=0, le=9)
 
 
-class AnswerResponse(BaseModel):
-    correct: bool
-    correct_index: int
-    explanation: str | None
-    p_known: float
-    mastered: bool
-    next_review_days: int
+# class AnswerResponse(BaseModel):
+#     correct: bool
+#     correct_index: int
+#     explanation: str | None
+#     p_known: float
+#     mastered: bool
+#     next_review_days: int
 
 
 class QuestionOut(BaseModel):
@@ -41,10 +41,10 @@ class QuestionOut(BaseModel):
     difficulty: float
 
 
-class NextResponse(BaseModel):
-    action: str
-    concept_id: str | None
-    question: QuestionOut | None
+# class NextResponse(BaseModel):
+#     action: str
+#     concept_id: str | None
+#     question: QuestionOut | None
 
 
 class CourseIn(BaseModel):
@@ -52,14 +52,16 @@ class CourseIn(BaseModel):
     language: str = "en"
 
 
-class ConceptIn(BaseModel):
-    course_id: str
-    name: str = Field(min_length=1, max_length=200)
-    description: str | None = None
-    prerequisite_ids: list[str] = []
+# class ConceptIn(BaseModel):
+#     course_id: str
+#     name: str = Field(min_length=1, max_length=200)
+#     description: str | None = None
+#     prerequisite_ids: list[str] = []
 
 
-class GenerateQuestionIn(BaseModel):
-    concept_id: str
-    chunk_ids: list[str] = Field(min_length=1, max_length=5)
-    target_difficulty: float = Field(0.5, ge=0, le=1)
+# class GenerateQuestionIn(BaseModel):
+#     concept_id: str
+#     chunk_ids: list[str] = Field(min_length=1, max_length=5)
+#     target_difficulty: float = Field(0.5, ge=0, le=1)
+
+

@@ -27,6 +27,20 @@ def evaluate_session(p_known: float, attempts: int, remaining_questions: int,
     return QuizOutcome.CONTINUE
 
 
+REVIEW_QUESTIONS = 3
+REVIEW_PASS_CORRECT = 2
+
+
+def evaluate_review(correct: int, attempts: int, remaining_questions: int) -> QuizOutcome:
+    """A review (concept already mastered): 3 questions, 2 right is a pass. It never changes
+    the lock state, it only feeds the spaced-repetition schedule."""
+    if attempts >= REVIEW_QUESTIONS or remaining_questions <= 0:
+        needed = min(REVIEW_PASS_CORRECT, attempts)
+        return QuizOutcome.PASSED if attempts and correct >= needed and correct / attempts >= 2 / 3 \
+            else QuizOutcome.FAILED
+    return QuizOutcome.CONTINUE
+
+
 def stars_for(correct: int, total: int) -> int:
     if total <= 0:
         return 0
@@ -39,3 +53,5 @@ def next_question_id(candidates: list[tuple[str, float]], asked: set[str],
     """Adaptive selection: unseen questions only, difficulty tracks current mastery."""
     pool = [c for c in candidates if c[0] not in asked]
     return pick_question(pool, target_difficulty(p_known))
+
+

@@ -16,3 +16,5 @@ def topological_order(prereqs: Mapping[str, Iterable[str]]) -> list[str]:
         return list(TopologicalSorter(graph).static_order())
     except CycleError as exc:
         raise CycleDetected(f"Prerequisite cycle: {exc.args[1]}") from exc
+
+

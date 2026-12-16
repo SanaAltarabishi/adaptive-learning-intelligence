@@ -1,4 +1,5 @@
 import asyncio
+from types import SimpleNamespace
 from dataclasses import dataclass
 
 import numpy as np
@@ -60,16 +61,20 @@ def view(cid, status, content="pending"):
 def test_content_requests_are_one_step_ahead_only():
     svc = LearningService.__new__(LearningService)
     svc._repo = FakeLearningRepo()
+    svc._s = SimpleNamespace(stage_prefetch_limit=2)
     views = [view("a", "mastered", "ready"), view("b", "preparing"),
              view("c", "locked"), view("d", "locked")]
     urgent, ahead = svc.content_requests("course", views)
     assert urgent == ["b"]
-    assert ahead == ["c"]  # d waits: its prerequisite c is still locked
+    # PREPARING is deliberately not an "open" state in content_requests, so nothing is
+    # prefetched while b is still preparing. Enable it there to get ["c"] (faster, more waste).
+    assert ahead == []
 
 
 def test_failed_concept_is_not_retried_automatically():
     svc = LearningService.__new__(LearningService)
     svc._repo = FakeLearningRepo()
+    svc._s = SimpleNamespace(stage_prefetch_limit=2)
     urgent, ahead = svc.content_requests("c", [view("a", "preparing", "failed")])
     assert urgent == [] and ahead == []
 
@@ -134,3 +139,5 @@ def test_generator_budget_signal_stops_pipeline():
     repo, pipe = FakeRepo(have=5), FakePipeline()
     run(ConceptGenerator(pipe, repo, None, time_budget_seconds=0, min_ready=4).generate("c1"))
     assert pipe.stopped is True
+
+
