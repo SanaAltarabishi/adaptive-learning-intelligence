@@ -10,7 +10,7 @@ abstract final class AppTheme {
       brightness: Brightness.light,
       primary: AppColors.primary,
       onPrimary: Colors.white,
-      secondary: AppColors.sage,
+      secondary: Colors.white,
       onSecondary: AppColors.ink,
       error: AppColors.danger,
       onError: Colors.white,

@@ -1,5 +1,4 @@
 """Single-call, evidence-gated tutor for ONE course stage.
-
 Replaces the multi-step tool-calling loop with deterministic context gathering
 (stage progress + recent mistakes + hybrid RAG + calibrated relevance gate)
 followed by a single LLM call. Faster, simpler, and never forgets to ground answers."""

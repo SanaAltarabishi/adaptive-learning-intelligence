@@ -8,8 +8,6 @@ abstract final class Routes {
   static String courseMap(String courseId) =>
       '/courses/${Uri.encodeComponent(courseId)}';
 
-  static String placement(String courseId) => '${courseMap(courseId)}/placement';
-
   static String studyPlan(String courseId) => '${courseMap(courseId)}/plan';
 
   static String progress(String courseId) => '${courseMap(courseId)}/progress';

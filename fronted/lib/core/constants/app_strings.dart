@@ -245,10 +245,6 @@ abstract final class AppStrings {
 
   // Placement test
   static const placementTitle = 'Find your level';
-  static const placementIntro =
-      'Answer a few questions so we can start where you are. It takes about a minute.';
-  static const placementStart = 'Start the level test';
-  static const placementResume = 'Continue placement test';
   static const placementSkip = 'Skip, start from the beginning';
   static const placementPreparing = 'Preparing your question…';
   static const placementPreparingHint =

@@ -5,7 +5,6 @@ import '../../features/auth/application/session_controller.dart';
 import '../../features/auth/presentation/auth_status_screen.dart';
 import '../../features/auth/presentation/login_screen.dart';
 import '../../features/learning/presentation/course_list_screen.dart';
-import '../../features/learning/presentation/placement_screen.dart';
 import '../../features/learning/presentation/progress_screen.dart';
 import '../../features/learning/presentation/quiz_screen.dart';
 import '../../features/learning/presentation/stage_map_screen.dart';
@@ -53,11 +52,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (_, state) =>
             StageMapScreen(courseId: state.pathParameters['courseId']!),
         routes: [
-          GoRoute(
-            path: 'placement',
-            builder: (_, state) =>
-                PlacementScreen(courseId: state.pathParameters['courseId']!),
-          ),
           GoRoute(
             path: 'plan',
             builder: (_, state) =>

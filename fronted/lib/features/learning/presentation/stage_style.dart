@@ -52,5 +52,3 @@ extension CourseStatusStyle on CourseStatus {
         CourseStatus.empty => AppStrings.courseEmpty,
       };
 }
-
-

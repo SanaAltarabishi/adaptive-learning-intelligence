@@ -1,5 +1,4 @@
 """Generates the base micro-lesson + verified questions of ONE concept (one stage).
-
 Generating the base lesson as Step 1 inside the sequential worker ensures:
 1. The student sees the lesson immediately upon entering the stage without clicking or waiting.
 2. Lesson generation and question generation NEVER compete for Ollama simultaneously.

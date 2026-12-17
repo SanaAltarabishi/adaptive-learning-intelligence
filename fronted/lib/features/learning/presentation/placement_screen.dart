@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import '../../../core/constants/app_strings.dart';
 import '../../../core/constants/placement_strings.dart';
 import '../../../core/theme/app_colors.dart';
@@ -28,10 +27,7 @@ class PlacementScreen extends ConsumerWidget {
             TextButton(
               onPressed: state.submitting
                   ? null
-                  : () async {
-                      final skipped = await controller.skip();
-                      if (skipped && context.mounted) Navigator.of(context).maybePop();
-                    },
+                  : controller.skip,
               child: const Text(AppStrings.placementSkip),
             ),
         ],
@@ -47,7 +43,7 @@ class PlacementScreen extends ConsumerWidget {
             ),
           PlacementUi.done => _DoneView(
               result: state.result,
-              onFinish: () => Navigator.of(context).maybePop(),
+              onFinish: controller.finish,
             ),
           PlacementUi.error => ErrorView(
               message: state.error ?? AppStrings.errUnknown,

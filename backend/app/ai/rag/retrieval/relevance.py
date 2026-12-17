@@ -1,5 +1,6 @@
 """Calibrated RAG relevance gate, bilingual term normalization, follow-up query
 contextualization, and post-generation evidence overlap checks."""
+
 import re
 import unicodedata
 from app.ai.rag.models import RetrievedChunk
@@ -31,8 +32,18 @@ FOLLOWUP_RE = re.compile(
 
 def _normalize_arabic(text: str) -> str:
     text = unicodedata.normalize("NFKC", text)
-    text = "".join(ch for ch in unicodedata.normalize("NFD", text) if unicodedata.category(ch) != "Mn")
-    return text.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ة", "ه").replace("ى", "ي")
+    text = "".join(
+        ch
+        for ch in unicodedata.normalize("NFD", text)
+        if unicodedata.category(ch) != "Mn"
+    )
+    return (
+        text.replace("أ", "ا")
+        .replace("إ", "ا")
+        .replace("آ", "ا")
+        .replace("ة", "ه")
+        .replace("ى", "ي")
+    )
 
 
 def stem(tok: str) -> str:
@@ -77,11 +88,27 @@ def contextualize_query(
     for turn in reversed(history or []):
         if turn.get("role") == "user":
             candidate = str(turn.get("content", "")).strip()
-            if candidate and not is_followup_phrase(candidate) and len(content_terms(candidate)) >= 2:
+            if (
+                candidate
+                and not is_followup_phrase(candidate)
+                and len(content_terms(candidate)) >= 2
+            ):
                 anchor = candidate[:180]
                 break
     parts = [p for p in (stage_name, anchor, active_question_stem[:160], msg) if p]
     return " ".join(parts).strip()
+
+
+def _cross_lingual(text: str, chunks: list[RetrievedChunk]) -> bool:
+    """Detect Arabic text evaluated against entirely non-Arabic evidence."""
+    arabic = re.compile(r"[\u0600-\u06FF]")
+
+    if not arabic.search(text or ""):
+        return False
+
+    return not any(
+        arabic.search(" ".join(c.heading_path) + " " + c.content) for c in chunks
+    )
 
 
 def assess_evidence(
@@ -91,35 +118,62 @@ def assess_evidence(
     min_coverage: float = 0.35,
     min_rerank_score: float = -2.0,
 ) -> tuple[bool, float]:
-    """Calibrated relevance gate (does NOT treat RRF scores as probabilities):
-    1. If CrossEncoder scores are attached, require at least one chunk >= min_rerank_score.
-    2. Check fraction of query content terms present in retrieved chunks + heading paths."""
+    """Calibrated relevance gate."""
+
     if not chunks:
         return False, 0.0
-    ce_scores = [c.cross_encoder_score for c in chunks if c.cross_encoder_score is not None]
+
+    # Keep the CrossEncoder relevance check active.
+    ce_scores = [
+        c.cross_encoder_score for c in chunks if c.cross_encoder_score is not None
+    ]
+
     if ce_scores and max(ce_scores) < min_rerank_score:
         return False, 0.0
 
+    # Arabic query + non-Arabic evidence:
+    # lexical overlap is not a reliable relevance signal.
+    if _cross_lingual(query, chunks):
+        return True, 1.0
+
     q_terms = set(content_terms(query))
+
     if not q_terms:
         return True, 1.0
+
     seen: set[str] = set()
+
     for c in chunks:
         seen |= set(content_terms(" ".join(c.heading_path) + " " + c.content))
+
     coverage = len(q_terms & seen) / len(q_terms)
+
     return coverage >= min_coverage, coverage
 
 
 def answer_has_evidence_overlap(
-    answer: str, chunks: list[RetrievedChunk], min_overlap: int = 2
+    answer: str,
+    chunks: list[RetrievedChunk],
+    min_overlap: int = 2,
 ) -> bool:
-    """Post-generation check: reject answers that share almost no content terms with retrieved material."""
+    """Post-generation evidence overlap check."""
+
     if not chunks:
         return False
+
+    # Arabic answer over non-Arabic evidence:
+    # lexical overlap cannot reliably measure semantic grounding.
+    if _cross_lingual(answer, chunks):
+        return True
+
     evidence_vocab: set[str] = set()
+
     for c in chunks:
         evidence_vocab |= set(content_terms(" ".join(c.heading_path) + " " + c.content))
+
     if not evidence_vocab:
         return True
+
     overlap = len(set(content_terms(answer)) & evidence_vocab)
+
     return overlap >= min(min_overlap, len(evidence_vocab))

@@ -1,5 +1,4 @@
 import logging
-
 from app.ai.rag.embeddings.base import Embedder
 from app.ai.rag.models import RetrievedChunk
 from app.ai.rag.retrieval.store import ChunkStore

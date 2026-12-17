@@ -1,5 +1,4 @@
 from typing import Mapping, Sequence
-
 import numpy as np
 
 
