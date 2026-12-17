@@ -3,16 +3,17 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_strings.dart';
 import '../../../core/errors/api_exception.dart';
-import '../../../core/providers.dart';
 import '../../../core/router/routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_tokens.dart';
 import '../../../core/widgets/async_value_view.dart';
+import '../../../core/widgets/error_view.dart';
 import '../../../core/widgets/progress_ring.dart';
 import '../../../core/widgets/surface_card.dart';
 import '../application/courses_provider.dart';
 import '../application/stage_map_controller.dart';
 import '../domain/models.dart';
+import 'placement_screen.dart';
 import 'widget/stage_timeline_tile.dart';
 
 class StageMapScreen extends ConsumerWidget {
@@ -22,6 +23,29 @@ class StageMapScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // The level test comes first: no stages are shown until it is done or skipped.
+    final placement = ref.watch(placementStatusProvider(courseId));
+    switch (placement.valueOrNull?.state) {
+      case null:
+        return Scaffold(
+          appBar: AppBar(),
+          body: placement.hasError
+              ? ErrorView(
+                  message: AppStrings.errUnknown,
+                  onRetry: () => ref.invalidate(placementStatusProvider(courseId)),
+                )
+              : const Center(child: CircularProgressIndicator()),
+        );
+      case PlacementState.preparing:
+      case PlacementState.notStarted:
+      case PlacementState.active:
+        return PlacementScreen(courseId: courseId);
+      case PlacementState.done:
+      case PlacementState.skipped:
+      case PlacementState.unavailable: // e.g. the student already has progress
+        break;
+    }
+
     final map = ref.watch(stageMapProvider(courseId));
     final title = ref
             .watch(coursesProvider)
@@ -35,11 +59,11 @@ class StageMapScreen extends ConsumerWidget {
       appBar: AppBar(
         title: Text(title),
         actions: [
-          IconButton(
-            tooltip: AppStrings.learningPlan,
-            icon: const Icon(Icons.event_note_rounded),
-            onPressed: () => context.push(Routes.studyPlan(courseId)),
-          ),
+          // IconButton(
+          //   tooltip: AppStrings.learningPlan,
+          //   icon: const Icon(Icons.event_note_rounded),
+          //   onPressed: () => context.push(Routes.studyPlan(courseId)),
+          // ),
           IconButton(
             tooltip: AppStrings.progressTitle,
             icon: const Icon(Icons.bar_chart_rounded),
@@ -59,64 +83,21 @@ class StageMapScreen extends ConsumerWidget {
         child: AsyncValueView<StageMap>(
           value: map,
           onRetry: () => ref.invalidate(stageMapProvider(courseId)),
-          data: (data) => _Content(
-            courseId: courseId,
-            map: data,
-            placement: ref.watch(placementStatusProvider(courseId)).valueOrNull,
-          ),
+          data: (data) => _Content(courseId: courseId, map: data),
         ),
       ),
     );
   }
 }
 
-class _Content extends ConsumerStatefulWidget {
-  const _Content({required this.courseId, required this.map, this.placement});
+class _Content extends ConsumerWidget {
+  const _Content({required this.courseId, required this.map});
 
   final String courseId;
   final StageMap map;
-  final PlacementStatus? placement;
 
   @override
-  ConsumerState<_Content> createState() => _ContentState();
-}
-
-class _ContentState extends ConsumerState<_Content> {
-  bool _placementBusy = false;
-
-  Future<void> _skipPlacement() async {
-    if (_placementBusy) return;
-    setState(() => _placementBusy = true);
-    try {
-      await ref.read(learningRepositoryProvider).skipPlacement(widget.courseId);
-      if (mounted) ref.invalidate(placementStatusProvider(widget.courseId));
-    } on ApiException catch (error) {
-      if (mounted) _snack(context, error.message);
-    } on Object {
-      if (mounted) _snack(context, AppStrings.errUnknown);
-    } finally {
-      if (mounted) setState(() => _placementBusy = false);
-    }
-  }
-
-  Future<void> _startPlacement() async {
-    if (_placementBusy) return;
-    setState(() => _placementBusy = true);
-    try {
-      await context.push(Routes.placement(widget.courseId));
-      if (mounted) {
-        ref.invalidate(placementStatusProvider(widget.courseId));
-        ref.invalidate(stageMapProvider(widget.courseId));
-      }
-    } finally {
-      if (mounted) setState(() => _placementBusy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final map = widget.map;
-    final placement = widget.placement;
+  Widget build(BuildContext context, WidgetRef ref) {
     final recommended = map.recommended;
     final failedStage = map.stages.where((s) => s.generationFailed).firstOrNull;
 
@@ -129,17 +110,6 @@ class _ContentState extends ConsumerState<_Content> {
         AppSpacing.xxl,
       ),
       children: [
-        if (placement != null &&
-            (placement.state == PlacementState.notStarted ||
-                placement.state == PlacementState.active)) ...[
-          _PlacementCard(
-            resume: placement.state == PlacementState.active,
-            busy: _placementBusy,
-            onStart: _startPlacement,
-            onSkip: _skipPlacement,
-          ),
-          const SizedBox(height: AppSpacing.md),
-        ],
         _SummaryCard(map: map),
         const SizedBox(height: AppSpacing.md),
         _NextUpCard(
@@ -148,10 +118,10 @@ class _ContentState extends ConsumerState<_Content> {
           onContinue: recommended == null
               ? null
               : () => context
-                  .push(Routes.stage(widget.courseId, recommended.conceptId)),
+                  .push(Routes.stage(courseId, recommended.conceptId)),
           onRetryFailed: failedStage == null
               ? null
-              : () => _retry(context, failedStage),
+              : () => _retry(context, ref, failedStage),
         ),
         const SizedBox(height: AppSpacing.xl),
         const Text(
@@ -166,7 +136,7 @@ class _ContentState extends ConsumerState<_Content> {
             isLast: i == map.stages.length - 1,
             isRecommended: map.stages[i].conceptId == map.recommendedConceptId,
             onTap: () => _open(context, map.stages[i]),
-            onRetry: () => _retry(context, map.stages[i]),
+            onRetry: () => _retry(context, ref, map.stages[i]),
           ),
       ],
     );
@@ -177,13 +147,13 @@ class _ContentState extends ConsumerState<_Content> {
       _snack(context, AppStrings.stageLockedMessage);
       return;
     }
-    context.push(Routes.stage(widget.courseId, stage.conceptId));
+    context.push(Routes.stage(courseId, stage.conceptId));
   }
 
-  Future<void> _retry(BuildContext context, StageItem stage) async {
+  Future<void> _retry(BuildContext context, WidgetRef ref, StageItem stage) async {
     try {
       await ref
-          .read(stageMapProvider(widget.courseId).notifier)
+          .read(stageMapProvider(courseId).notifier)
           .retryStage(stage.conceptId);
       if (context.mounted) _snack(context, AppStrings.retryQueued);
     } on ApiException catch (error) {
@@ -195,49 +165,6 @@ class _ContentState extends ConsumerState<_Content> {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(message)));
-}
-
-class _PlacementCard extends StatelessWidget {
-  const _PlacementCard({
-    required this.resume,
-    required this.busy,
-    required this.onStart,
-    required this.onSkip,
-  });
-
-  final bool resume;
-  final bool busy;
-  final VoidCallback onStart;
-  final VoidCallback onSkip;
-
-  @override
-  Widget build(BuildContext context) => SurfaceCard(
-        color: AppColors.primarySoft,
-        borderColor: AppColors.primarySoft,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              AppStrings.placementTitle,
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            const Text(
-              AppStrings.placementIntro,
-              style: TextStyle(color: AppColors.inkSoft),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            FilledButton(
-              onPressed: busy ? null : onStart,
-              child: Text(resume ? AppStrings.placementResume : AppStrings.placementStart),
-            ),
-            TextButton(
-              onPressed: busy ? null : onSkip,
-              child: const Text(AppStrings.placementSkip),
-            ),
-          ],
-        ),
-      );
 }
 
 class _SummaryCard extends StatelessWidget {

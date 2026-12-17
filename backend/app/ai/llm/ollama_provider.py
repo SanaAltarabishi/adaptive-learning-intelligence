@@ -1,9 +1,7 @@
 import json
 import logging
 from typing import Any, AsyncGenerator
-
 import httpx
-
 from app.ai.llm.base import ChatReply, LLMProvider, ToolCall
 from app.core.errors import LLMUnavailableError
 
@@ -11,15 +9,28 @@ log = logging.getLogger(__name__)
 
 
 class OllamaProvider(LLMProvider):
-    def __init__(self, base_url: str, model: str, timeout: float, *, temperature: float = 0.3,
-                 num_ctx: int = 8192, keep_alive: str = "30m") -> None:
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        timeout: float,
+        *,
+        temperature: float = 0.3,
+        num_ctx: int = 8192,
+        keep_alive: str = "30m",
+    ) -> None:
         self._url = base_url.rstrip("/")
         self._model = model
-        self._temperature, self._num_ctx, self._keep_alive = temperature, num_ctx, keep_alive
+        self._temperature, self._num_ctx, self._keep_alive = (
+            temperature,
+            num_ctx,
+            keep_alive,
+        )
         self._client = httpx.AsyncClient(timeout=timeout)
         self.last_stats: dict[str, Any] = {}
 
     async def _post_chat(self, payload: dict[str, Any]) -> dict[str, Any]:
+        payload["think"] = False
         self.last_stats = {}
         try:
             r = await self._client.post(f"{self._url}/api/chat", json=payload)
@@ -41,10 +52,15 @@ class OllamaProvider(LLMProvider):
             log.exception("Ollama request failed")
             raise LLMUnavailableError("LLM service is unavailable") from exc
 
-    async def _post_chat_stream(self, payload: dict[str, Any]) -> AsyncGenerator[str, None]:
+    async def _post_chat_stream(
+        self, payload: dict[str, Any]
+    ) -> AsyncGenerator[str, None]:
+        payload["think"] = False
         self.last_stats = {}
         try:
-            async with self._client.stream("POST", f"{self._url}/api/chat", json=payload) as r:
+            async with self._client.stream(
+                "POST", f"{self._url}/api/chat", json=payload
+            ) as r:
                 r.raise_for_status()
                 async for line in r.aiter_lines():
                     if not line:
@@ -72,7 +88,10 @@ class OllamaProvider(LLMProvider):
             raise LLMUnavailableError("LLM service is unavailable") from exc
 
     def _options(self, max_tokens: int | None) -> dict[str, Any]:
-        opts: dict[str, Any] = {"temperature": self._temperature, "num_ctx": self._num_ctx}
+        opts: dict[str, Any] = {
+            "temperature": self._temperature,
+            "num_ctx": self._num_ctx,
+        }
         if max_tokens:
             opts["num_predict"] = int(max_tokens)
         return opts
@@ -80,8 +99,13 @@ class OllamaProvider(LLMProvider):
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def generate(self, system: str, user: str, json_mode: bool | dict = False,
-                       max_tokens: int | None = None) -> str:
+    async def generate(
+        self,
+        system: str,
+        user: str,
+        json_mode: bool | dict = False,
+        max_tokens: int | None = None,
+    ) -> str:
         payload: dict[str, Any] = {
             "model": self._model,
             "stream": False,
@@ -98,7 +122,9 @@ class OllamaProvider(LLMProvider):
         return str(msg.get("content", ""))
 
     async def chat(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
         max_tokens: int | None = None,
     ) -> ChatReply:
         payload: dict[str, Any] = {
@@ -127,7 +153,9 @@ class OllamaProvider(LLMProvider):
         return ChatReply(str(msg.get("content", "")), calls, msg)
 
     async def chat_stream(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None,
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
         max_tokens: int | None = None,
     ) -> AsyncGenerator[str, None]:
         payload: dict[str, Any] = {
@@ -141,5 +169,3 @@ class OllamaProvider(LLMProvider):
             payload["tools"] = tools
         async for chunk in self._post_chat_stream(payload):
             yield chunk
-
-

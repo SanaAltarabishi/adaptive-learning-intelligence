@@ -9,7 +9,6 @@ import '../../../core/logging/app_logger.dart';
 import '../../../core/providers.dart';
 import '../domain/models.dart';
 import 'courses_provider.dart';
-import 'stage_map_controller.dart';
 
 /// waiting: the test is still being prepared on the server. test: all questions are on screen.
 enum PlacementUi { loading, waiting, test, done, error }
@@ -98,7 +97,7 @@ class PlacementController extends AutoDisposeFamilyNotifier<PlacementViewState, 
           await _loadTest();
         case PlacementState.done:
         case PlacementState.skipped:
-          _finishedElsewhere();
+          finish();
       }
     } on Object catch (error) {
       _fail(error);
@@ -108,7 +107,7 @@ class PlacementController extends AutoDisposeFamilyNotifier<PlacementViewState, 
   Future<void> _loadTest() async {
     final id = _sessionId;
     if (id == null) {
-      _finishedElsewhere();
+      finish();
       return;
     }
     final test = await ref.read(learningRepositoryProvider).placementTest(id);
@@ -144,36 +143,26 @@ class PlacementController extends AutoDisposeFamilyNotifier<PlacementViewState, 
     }
   }
 
-  Future<bool> skip() async {
-    if (state.submitting) return false;
+  Future<void> skip() async {
+    if (state.submitting) return;
     state = state.copyWith(submitting: true);
     try {
       await ref.read(learningRepositoryProvider).skipPlacement(arg);
-      if (!_alive) return false;
+      if (!_alive) return;
       _timer?.cancel();
-      _refreshOutside();
-      state = state.copyWith(ui: PlacementUi.done, submitting: false);
-      return true;
+      finish();
     } on Object catch (error) {
       _fail(error);
-      return false;
     }
   }
 
+  /// Leaves the test: the course screen re-reads the status and shows the stages.
+  void finish() => ref.invalidate(placementStatusProvider(arg));
+
+  // No finish() here, so the result stays on screen until the student taps the button.
   void _complete(PlacementResult? result) {
     _timer?.cancel();
-    _refreshOutside();
     state = state.copyWith(ui: PlacementUi.done, result: result, submitting: false);
-  }
-
-  void _finishedElsewhere() {
-    _refreshOutside();
-    state = state.copyWith(ui: PlacementUi.done);
-  }
-
-  void _refreshOutside() {
-    ref.invalidate(placementStatusProvider(arg));
-    ref.invalidate(stageMapProvider(arg));
   }
 
   void _fail(Object error) {

@@ -2,9 +2,7 @@ import hashlib
 import json
 import logging
 from typing import Sequence
-
 from pgvector import Vector
-
 from app.ai.rag.models import Chunk, RetrievedChunk
 from app.core.errors import NotFoundError
 

@@ -38,34 +38,39 @@ _LETTERS = ("A", "B", "C", "D")
 
 GEN_SYSTEM = (
     "You write ONE multiple-choice question strictly from the provided source text. "
-    "Write in the same language as the source. Return JSON: {\"stem\": str, "
-    "\"options\": [exactly 4 distinct strings], \"correct_index\": 0-3, "
-    "\"difficulty\": number 0-1, \"evidence_quote\": an exact sentence copied verbatim from the "
-    "source that proves the correct option, \"explanation\": str}. "
+    'Write in the same language as the source. Return JSON: {"stem": str, '
+    '"options": [exactly 4 distinct strings], "correct_index": 0-3, '
+    '"difficulty": number 0-1, "evidence_quote": an exact sentence copied verbatim from the '
+    'source that proves the correct option, "explanation": str}. '
     "Do not refer to option letters (A/B/C/D) inside the explanation. "
     "Exactly one option is correct. No 'all of the above' or 'none of the above'."
 )
 GEN_BATCH_SYSTEM = (
     "You write multiple-choice questions strictly from the provided numbered facts. "
     "Write in the same language as the source. Return JSON: "
-    "{\"questions\": [{\"stem\": str, \"options\": [exactly 4 distinct strings], "
-    "\"correct_index\": 0-3, \"difficulty\": number 0-1, "
-    "\"evidence_quote\": an exact sentence copied verbatim from the source that proves the correct option, "
-    "\"explanation\": str}]}. "
+    '{"questions": [{"stem": str, "options": [exactly 4 distinct strings], '
+    '"correct_index": 0-3, "difficulty": number 0-1, '
+    '"evidence_quote": an exact sentence copied verbatim from the source that proves the correct option, '
+    '"explanation": str}]}. '
     "Write ONE distinct question per numbered fact. Do not refer to option letters (A/B/C/D) "
     "inside the explanation. No 'all of the above' or 'none of the above'."
 )
 SOLVER_SYSTEM = (
     "Answer the multiple-choice question using ONLY the source text. "
-    "Return JSON: {\"answer_index\": 0-3}."
+    'Return JSON: {"answer_index": 0-3}.'
 )
 SOLVER_BATCH_SYSTEM = (
     "Answer each multiple-choice question using ONLY the source text. "
-    "Return JSON: {\"answers\": [0-3 for each question in exact order]}."
+    'Return JSON: {"answers": [0-3 for each question in exact order]}.'
 )
 _QUESTION_PROPS = {
     "stem": {"type": "string"},
-    "options": {"type": "array", "items": {"type": "string"}, "minItems": 4, "maxItems": 4},
+    "options": {
+        "type": "array",
+        "items": {"type": "string"},
+        "minItems": 4,
+        "maxItems": 4,
+    },
     "correct_index": {"type": "integer", "minimum": 0, "maximum": 3},
     "difficulty": {"type": "number"},
     "evidence_quote": {"type": "string"},
@@ -73,7 +78,11 @@ _QUESTION_PROPS = {
 }
 _QUESTION_REQUIRED = ["stem", "options", "correct_index", "evidence_quote"]
 # JSON schemas for the model's structured output (Ollama `format`): the reply cannot be malformed
-GEN_SCHEMA = {"type": "object", "properties": _QUESTION_PROPS, "required": _QUESTION_REQUIRED}
+GEN_SCHEMA = {
+    "type": "object",
+    "properties": _QUESTION_PROPS,
+    "required": _QUESTION_REQUIRED,
+}
 GEN_BATCH_SCHEMA = {
     "type": "object",
     "properties": {"questions": {"type": "array", "items": GEN_SCHEMA}},
@@ -86,7 +95,12 @@ SOLVER_SCHEMA = {
 }
 SOLVER_BATCH_SCHEMA = {
     "type": "object",
-    "properties": {"answers": {"type": "array", "items": {"type": "integer", "minimum": 0, "maximum": 3}}},
+    "properties": {
+        "answers": {
+            "type": "array",
+            "items": {"type": "integer", "minimum": 0, "maximum": 3},
+        }
+    },
     "required": ["answers"],
 }
 DIFFICULTIES = (0.3, 0.5, 0.7)
@@ -114,7 +128,7 @@ def extract_json(text: str) -> dict | None:
     dec = json.JSONDecoder()
     for match in re.finditer(r"\{", cleaned):
         try:
-            obj, _ = dec.raw_decode(cleaned[match.start():])
+            obj, _ = dec.raw_decode(cleaned[match.start() :])
             if isinstance(obj, dict):
                 return obj
         except ValueError:
@@ -126,7 +140,7 @@ class Draft(BaseModel):
     stem: str = Field(min_length=5)
     options: list[str] = Field(min_length=4, max_length=4)
     correct_index: int = Field(ge=0, le=3)
-    difficulty: float = Field(ge=0, le=1)
+    difficulty: float = 0.5  # Field(ge=0, le=1)
     evidence_quote: str = Field(min_length=5)
     explanation: str = ""
 
@@ -135,8 +149,14 @@ class QuestionSink(Protocol):
     def active_stems(self, concept_id: str) -> list[str]: ...
     def active_evidence(self, concept_id: str) -> list[str]: ...
     def count_active(self, concept_id: str) -> int: ...
-    def save_question(self, concept_id: str, draft: dict, status: str, verification: dict,
-                      chunk_ids: list[str]) -> str: ...
+    def save_question(
+        self,
+        concept_id: str,
+        draft: dict,
+        status: str,
+        verification: dict,
+        chunk_ids: list[str],
+    ) -> str: ...
 
 
 class EmbedderLike(Protocol):
@@ -162,7 +182,10 @@ class SourceFact:
         if self.before and len(self.before) + len(fact) + 4 <= max_chars:
             parts.append(self.before)
         parts.append(fact)
-        if self.after and sum(map(len, parts)) + len(self.after) + 4 * len(parts) <= max_chars:
+        if (
+            self.after
+            and sum(map(len, parts)) + len(self.after) + 4 * len(parts) <= max_chars
+        ):
             parts.append(self.after)
         return "\n\n".join(parts)
 
@@ -217,7 +240,11 @@ def split_facts(chunks: list[ChunkText], min_chars: int) -> list[SourceFact]:
         for index, (text, kind) in enumerate(units):
             if len(text) < min_chars or (kind == "code" and len(text) > 1200):
                 continue
-            before = units[index - 1][0] if index > 0 and units[index - 1][1] == "sentence" else None
+            before = (
+                units[index - 1][0]
+                if index > 0 and units[index - 1][1] == "sentence"
+                else None
+            )
             after = (
                 units[index + 1][0]
                 if index + 1 < len(units) and units[index + 1][1] == "sentence"
@@ -262,7 +289,9 @@ def shuffle_options(
     new_opts = [options[i] for i in idx]
     new_correct = idx.index(correct_index)
     if explanation and len(options) == len(_LETTERS):
-        mapping = {_LETTERS[old_pos]: _LETTERS[new_pos] for new_pos, old_pos in enumerate(idx)}
+        mapping = {
+            _LETTERS[old_pos]: _LETTERS[new_pos] for new_pos, old_pos in enumerate(idx)
+        }
         explanation = remap_letters(explanation, mapping)
     return new_opts, new_correct, explanation
 
@@ -295,11 +324,24 @@ def build_source(
 class QuestionPipeline:
     SUPPORTS_BATCH = True
 
-    def __init__(self, llm: LLMProvider, embedder: EmbedderLike, sink: QuestionSink, *,
-                 quote_min_chars: int, dup_similarity: float, option_max_similarity: float,
-                 seed: int = 7, consecutive_failure_cap: int | None = None) -> None:
+    def __init__(
+        self,
+        llm: LLMProvider,
+        embedder: EmbedderLike,
+        sink: QuestionSink,
+        *,
+        quote_min_chars: int,
+        dup_similarity: float,
+        option_max_similarity: float,
+        seed: int = 7,
+        consecutive_failure_cap: int | None = None,
+    ) -> None:
         self._llm, self._emb, self._sink = llm, embedder, sink
-        self._quote_min, self._dup, self._opt = quote_min_chars, dup_similarity, option_max_similarity
+        self._quote_min, self._dup, self._opt = (
+            quote_min_chars,
+            dup_similarity,
+            option_max_similarity,
+        )
         self._rng = random.Random(seed)
         settings = get_settings()
         configured_cap = (
@@ -338,8 +380,12 @@ class QuestionPipeline:
     ) -> str:
         save_with_vec = getattr(self._sink, "save_question_with_embedding", None)
         if callable(save_with_vec):
-            return save_with_vec(concept_id, draft, status, verification, chunk_ids, stem_vec)
-        return self._sink.save_question(concept_id, draft, status, verification, chunk_ids)
+            return save_with_vec(
+                concept_id, draft, status, verification, chunk_ids, stem_vec
+            )
+        return self._sink.save_question(
+            concept_id, draft, status, verification, chunk_ids
+        )
 
     async def _solve(
         self,
@@ -356,7 +402,12 @@ class QuestionPipeline:
             max_tokens=SOLVER_MAX_TOKENS,
         )
         raw = (
-            await metrics.call_llm("solver", attempt, request, lambda: getattr(self._llm, "last_stats", None))
+            await metrics.call_llm(
+                "solver",
+                attempt,
+                request,
+                lambda: getattr(self._llm, "last_stats", None),
+            )
             if metrics
             else await request()
         )
@@ -377,15 +428,24 @@ class QuestionPipeline:
         if len(drafts) == 1:
             return [await self._solve(source, drafts[0], metrics, attempt)]
         blocks = [
-            f"Question {idx}: {d.stem}\nOptions:\n" + "\n".join(f"{i}. {o}" for i, o in enumerate(d.options))
+            f"Question {idx}: {d.stem}\nOptions:\n"
+            + "\n".join(f"{i}. {o}" for i, o in enumerate(d.options))
             for idx, d in enumerate(drafts, 1)
         ]
         user = f"Source:\n{source}\n\n" + "\n\n".join(blocks)
         request = lambda: self._llm.generate(
-            SOLVER_BATCH_SYSTEM, user, json_mode=SOLVER_BATCH_SCHEMA, max_tokens=SOLVER_BATCH_MAX_TOKENS
+            SOLVER_BATCH_SYSTEM,
+            user,
+            json_mode=SOLVER_BATCH_SCHEMA,
+            max_tokens=SOLVER_BATCH_MAX_TOKENS,
         )
         raw = (
-            await metrics.call_llm("solver", attempt, request, lambda: getattr(self._llm, "last_stats", None))
+            await metrics.call_llm(
+                "solver",
+                attempt,
+                request,
+                lambda: getattr(self._llm, "last_stats", None),
+            )
             if metrics
             else await request()
         )
@@ -416,8 +476,16 @@ class QuestionPipeline:
             metrics.concept_started(concept_id, len(chunks))
         try:
             return await self._generate_for_concept(
-                concept_id, concept_name, description, chunks, target, max_attempts,
-                metrics, on_progress, preferred_difficulty, batch_size,
+                concept_id,
+                concept_name,
+                description,
+                chunks,
+                target,
+                max_attempts,
+                metrics,
+                on_progress,
+                preferred_difficulty,
+                batch_size,
             )
         finally:
             if metrics:
@@ -443,7 +511,9 @@ class QuestionPipeline:
                     vecs[idx] = vec
             return stems, [v for v in vecs if v]
 
-        stems = list(await self._sink_call(report, metrics, self._sink.active_stems, concept_id))
+        stems = list(
+            await self._sink_call(report, metrics, self._sink.active_stems, concept_id)
+        )
         if not stems:
             return [], []
         existing_vecs = (
@@ -454,8 +524,13 @@ class QuestionPipeline:
         return stems, existing_vecs
 
     async def _generate_for_concept(
-        self, concept_id: str, concept_name: str, description: str,
-        chunks: list[ChunkText], target: int, max_attempts: int,
+        self,
+        concept_id: str,
+        concept_name: str,
+        description: str,
+        chunks: list[ChunkText],
+        target: int,
+        max_attempts: int,
         metrics: ProcessingMetrics | None = None,
         on_progress: Callable[[], Awaitable[bool | None]] | None = None,
         preferred_difficulty: float | None = None,
@@ -485,12 +560,16 @@ class QuestionPipeline:
             return report
 
         target = min(target, len(facts) * self._max_questions_per_fact)
-        active = await self._sink_call(report, metrics, self._sink.count_active, concept_id)
+        active = await self._sink_call(
+            report, metrics, self._sink.count_active, concept_id
+        )
         if active >= target:
             report.target_met = True
             return report
 
-        stems, existing_vecs = await self._load_existing_stems_and_vecs(concept_id, report, metrics)
+        stems, existing_vecs = await self._load_existing_stems_and_vecs(
+            concept_id, report, metrics
+        )
         avoid_stems = list(dict.fromkeys(stems))[-8:]
 
         consecutive_failures = 0
@@ -514,9 +593,19 @@ class QuestionPipeline:
             batch_n = min(max(1, batch_size), target - active, len(remaining))
             try:
                 active, accepted, top_reason, new_quotes = await self._run_step(
-                    concept_id, concept_name, description, remaining[:batch_n],
-                    attempt, active, report, existing_vecs, metrics, avoid_stems,
-                    difficulty_offset, preferred_difficulty, last_feedback,
+                    concept_id,
+                    concept_name,
+                    description,
+                    remaining[:batch_n],
+                    attempt,
+                    active,
+                    report,
+                    existing_vecs,
+                    metrics,
+                    avoid_stems,
+                    difficulty_offset,
+                    preferred_difficulty,
+                    last_feedback,
                 )
             finally:
                 if on_progress is not None:
@@ -605,11 +694,16 @@ class QuestionPipeline:
         )
         chunk_ids = list(dict.fromkeys(f.chunk_id for f in facts))
         start_tier = (
-            min(range(len(DIFFICULTIES)), key=lambda i: abs(DIFFICULTIES[i] - preferred_difficulty))
-            if preferred_difficulty is not None else None
+            min(
+                range(len(DIFFICULTIES)),
+                key=lambda i: abs(DIFFICULTIES[i] - preferred_difficulty),
+            )
+            if preferred_difficulty is not None
+            else None
         )
         base_diff = DIFFICULTIES[
-            ((attempt if start_tier is None else start_tier) + difficulty_offset) % len(DIFFICULTIES)
+            ((attempt if start_tier is None else start_tier) + difficulty_offset)
+            % len(DIFFICULTIES)
         ]
 
         avoid_list = "\n".join(f"- {stem[:200]}" for stem in existing_stems[:8])
@@ -617,15 +711,19 @@ class QuestionPipeline:
             "Do not repeat or rephrase these questions:\n"
             f"{avoid_list}\n"
             "Do not ask about the same fact, even rephrased.\n\n"
-            if avoid_list else ""
+            if avoid_list
+            else ""
         )
         feedback_prompt = (
             f"Note: your previous attempt was rejected ({feedback}). Fix that issue.\n\n"
-            if feedback else ""
+            if feedback
+            else ""
         )
 
         if is_batch:
-            facts_block = "\n".join(f"[{i}] {f.text[:600]}" for i, f in enumerate(facts, 1))
+            facts_block = "\n".join(
+                f"[{i}] {f.text[:600]}" for i, f in enumerate(facts, 1)
+            )
             system, schema = GEN_BATCH_SYSTEM, GEN_BATCH_SCHEMA
             max_tok = min(GEN_BATCH_MAX_TOKENS, 750 * len(facts))
             user = (
@@ -647,24 +745,37 @@ class QuestionPipeline:
             )
 
         try:
-            request = lambda: self._llm.generate(system, user, json_mode=schema, max_tokens=max_tok)
+            request = lambda: self._llm.generate(
+                system, user, json_mode=schema, max_tokens=max_tok
+            )
             raw = (
-                await metrics.call_llm("generation", attempt_number, request, lambda: getattr(self._llm, "last_stats", None))
-                if metrics else await request()
+                await metrics.call_llm(
+                    "generation",
+                    attempt_number,
+                    request,
+                    lambda: getattr(self._llm, "last_stats", None),
+                )
+                if metrics
+                else await request()
             )
             obj = extract_json(raw)
             if obj is None:
                 raise ValueError("no JSON object")
-            raw_items = obj.get("questions") if is_batch and isinstance(obj.get("questions"), list) else [obj]
+            raw_items = (
+                obj.get("questions")
+                if is_batch and isinstance(obj.get("questions"), list)
+                else [obj]
+            )
             drafts: list[Draft] = []
-            for item in raw_items[:len(facts)]:
+            for item in raw_items[: len(facts)]:
                 try:
                     drafts.append(Draft.model_validate(item))
                 except ValidationError:
                     continue
             if not drafts:
                 raise ValueError("no valid drafts")
-        except (ValueError, ValidationError):
+        except (ValueError, ValidationError)as exc:
+            log.warning("unparseable: %s | %r", exc, raw[-300:])
             report.reasons["unparseable"] += 1
             if metrics:
                 metrics.record_candidate(False, ["unparseable"], attempt_number)
@@ -674,35 +785,69 @@ class QuestionPipeline:
         pre_rejected: list[tuple[Draft, Verdict, bool | None]] = []
         for idx, raw_d in enumerate(drafts):
             diff = DIFFICULTIES[
-                ((attempt + idx if start_tier is None else start_tier) + difficulty_offset) % len(DIFFICULTIES)
+                (
+                    (attempt + idx if start_tier is None else start_tier)
+                    + difficulty_offset
+                )
+                % len(DIFFICULTIES)
             ]
-            opts, correct, expl = shuffle_options(raw_d.options, raw_d.correct_index, self._rng, raw_d.explanation)
-            d = raw_d.model_copy(update={"options": opts, "correct_index": correct, "explanation": expl, "difficulty": diff})
+            opts, correct, expl = shuffle_options(
+                raw_d.options, raw_d.correct_index, self._rng, raw_d.explanation
+            )
+            d = raw_d.model_copy(
+                update={
+                    "options": opts,
+                    "correct_index": correct,
+                    "explanation": expl,
+                    "difficulty": diff,
+                }
+            )
             shape = check_shape(d.stem, d.options, d.correct_index)
             pre_reasons = (
                 list(shape)
                 + validate_explanation(d.explanation, d.correct_index)
                 + check_pedagogical_fit(d.stem, diff)
             )
-            code_verified, code_reasons = await asyncio.to_thread(verify_code_answer, d.stem, d.options, d.correct_index)
+            code_verified, code_reasons = await asyncio.to_thread(
+                verify_code_answer, d.stem, d.options, d.correct_index
+            )
             pre_reasons.extend(code_reasons)
             if pre_reasons:
-                pre_rejected.append((d, Verdict(False, pre_reasons, {"shape": not shape}), code_verified))
+                pre_rejected.append(
+                    (
+                        d,
+                        Verdict(False, pre_reasons, {"shape": not shape}),
+                        code_verified,
+                    )
+                )
             else:
                 prepared.append((d, code_verified))
 
         for d, verdict, code_verified in pre_rejected:
-            v_payload = {"checks": verdict.checks, "reasons": verdict.reasons, "scores": verdict.scores}
+            v_payload = {
+                "checks": verdict.checks,
+                "reasons": verdict.reasons,
+                "scores": verdict.scores,
+            }
             if code_verified is not None:
                 v_payload["code_verified"] = bool(code_verified)
             await self._sink_call(
-                report, metrics, self._save_question_sync,
-                concept_id, d.model_dump(), "rejected", v_payload, chunk_ids, None,
+                report,
+                metrics,
+                self._save_question_sync,
+                concept_id,
+                d.model_dump(),
+                "rejected",
+                v_payload,
+                chunk_ids,
+                None,
             )
             report.rejected += 1
             report.reasons.update(verdict.reasons)
             if metrics:
-                metrics.record_candidate(False, verdict.reasons, attempt_number, verdict.scores)
+                metrics.record_candidate(
+                    False, verdict.reasons, attempt_number, verdict.scores
+                )
 
         if not prepared:
             top = pre_rejected[0][1].reasons[0] if pre_rejected else "rejected"
@@ -710,8 +855,11 @@ class QuestionPipeline:
 
         all_texts = [t for d, _ in prepared for t in ([d.stem] + d.options)]
         all_vecs = (
-            await metrics.embed(self._emb, all_texts, "candidate_vectors", attempt_number)
-            if metrics else await asyncio.to_thread(self._emb.embed_passages, all_texts)
+            await metrics.embed(
+                self._emb, all_texts, "candidate_vectors", attempt_number
+            )
+            if metrics
+            else await asyncio.to_thread(self._emb.embed_passages, all_texts)
         )
 
         survivors: list[tuple[Draft, bool | None, list[float], list[list[float]]]] = []
@@ -720,26 +868,49 @@ class QuestionPipeline:
         first_fail: str | None = None
 
         for idx, (d, code_verified) in enumerate(prepared):
-            block = all_vecs[idx * 5:(idx + 1) * 5]
+            block = all_vecs[idx * 5 : (idx + 1) * 5]
             stem_vec, opt_vecs = block[0], block[1:]
             distinct = max_pairwise_similarity(opt_vecs) < self._opt
-            unique = not is_duplicate(stem_vec, existing_vecs + batch_seen_vecs, self._dup)
+            unique = not is_duplicate(
+                stem_vec, existing_vecs + batch_seen_vecs, self._dup
+            )
             if distinct and unique:
                 survivors.append((d, code_verified, stem_vec, opt_vecs))
                 batch_seen_vecs.append(stem_vec)
             else:
                 max_dup = max((cosine(stem_vec, e) for e in existing_vecs), default=0.0)
                 max_opt = max_pairwise_similarity(opt_vecs)
-                reasons = [r for r, ok in (("options_distinct", distinct), ("not_duplicate", unique)) if not ok]
+                reasons = [
+                    r
+                    for r, ok in (
+                        ("options_distinct", distinct),
+                        ("not_duplicate", unique),
+                    )
+                    if not ok
+                ]
                 v = Verdict(
-                    False, reasons,
-                    {"shape": True, "options_distinct": distinct, "not_duplicate": unique},
-                    {"max_duplicate_similarity": max_dup, "max_option_similarity": max_opt},
+                    False,
+                    reasons,
+                    {
+                        "shape": True,
+                        "options_distinct": distinct,
+                        "not_duplicate": unique,
+                    },
+                    {
+                        "max_duplicate_similarity": max_dup,
+                        "max_option_similarity": max_opt,
+                    },
                 )
                 await self._sink_call(
-                    report, metrics, self._save_question_sync,
-                    concept_id, d.model_dump(), "rejected",
-                    {"checks": v.checks, "reasons": v.reasons, "scores": v.scores}, chunk_ids, None,
+                    report,
+                    metrics,
+                    self._save_question_sync,
+                    concept_id,
+                    d.model_dump(),
+                    "rejected",
+                    {"checks": v.checks, "reasons": v.reasons, "scores": v.scores},
+                    chunk_ids,
+                    None,
                 )
                 report.rejected += 1
                 report.reasons.update(reasons)
@@ -755,25 +926,46 @@ class QuestionPipeline:
 
         accepted_quotes: list[str] = []
         if survivors:
-            solver_answers = await self._solve_many(source, [s[0] for s in survivors], metrics, attempt_number)
-            for (d, code_verified, stem_vec, opt_vecs), solver_idx in zip(survivors, solver_answers):
+            solver_answers = await self._solve_many(
+                source, [s[0] for s in survivors], metrics, attempt_number
+            )
+            for (d, code_verified, stem_vec, opt_vecs), solver_idx in zip(
+                survivors, solver_answers
+            ):
                 verdict = evaluate_candidate(
-                    stem=d.stem, options=d.options, correct_index=d.correct_index,
-                    solver_index=solver_idx, stem_vec=stem_vec, option_vecs=opt_vecs,
+                    stem=d.stem,
+                    options=d.options,
+                    correct_index=d.correct_index,
+                    solver_index=solver_idx,
+                    stem_vec=stem_vec,
+                    option_vecs=opt_vecs,
                     existing_stem_vecs=existing_vecs,
-                    dup_similarity=self._dup, option_max_similarity=self._opt,
+                    dup_similarity=self._dup,
+                    option_max_similarity=self._opt,
                 )
                 status = "active" if verdict.ok else "rejected"
-                v_payload = {"checks": verdict.checks, "reasons": verdict.reasons, "scores": verdict.scores}
+                v_payload = {
+                    "checks": verdict.checks,
+                    "reasons": verdict.reasons,
+                    "scores": verdict.scores,
+                }
                 if code_verified is not None:
                     v_payload["code_verified"] = bool(code_verified)
                 await self._sink_call(
-                    report, metrics, self._save_question_sync,
-                    concept_id, d.model_dump(), status, v_payload, chunk_ids,
+                    report,
+                    metrics,
+                    self._save_question_sync,
+                    concept_id,
+                    d.model_dump(),
+                    status,
+                    v_payload,
+                    chunk_ids,
                     stem_vec if verdict.ok else None,
                 )
                 if metrics:
-                    metrics.record_candidate(verdict.ok, verdict.reasons, attempt_number, verdict.scores)
+                    metrics.record_candidate(
+                        verdict.ok, verdict.reasons, attempt_number, verdict.scores
+                    )
                 if verdict.ok:
                     active += 1
                     report.active += 1
@@ -787,5 +979,9 @@ class QuestionPipeline:
                     if first_fail is None and verdict.reasons:
                         first_fail = verdict.reasons[0]
 
-        return active, bool(accepted_quotes), first_fail, accepted_quotes or rejected_quotes
-
+        return (
+            active,
+            bool(accepted_quotes),
+            first_fail,
+            accepted_quotes or rejected_quotes,
+        )

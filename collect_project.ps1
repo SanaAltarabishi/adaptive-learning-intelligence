@@ -1,116 +1,79 @@
 
-$ProjectRoot = Get-Location
-$OutputFile = Join-Path $ProjectRoot "project_bundle.txt"
+$ErrorActionPreference = "Stop"
 
-# مجلدات وملفات لا نريد قراءتها
-$ExcludedDirs = @(
+$Root = Get-Location
+$Output = Join-Path $Root "original_project.txt"
+
+$ExcludeDirs = @(
     ".git",
+    ".dart_tool",
+    "build",
     ".venv",
     "venv",
     "__pycache__",
-    ".dart_tool",
-    "build",
-    ".idea",
-    ".vscode",
     "node_modules",
-    ".pytest_cache",
-    ".mypy_cache",
-    ".ruff_cache"
+    ".idea",
+    ".pytest_cache"
 )
 
-$ExcludedFiles = @(
-    ".env",
-    ".env.local",
-    ".env.production",
-    ".env.development",
+$ExcludeFiles = @(
+    "*.g.dart",
+    "*.freezed.dart",
+    ".flutter-plugins",
+    ".flutter-plugins-dependencies",
     "project_bundle.txt",
+    "original_project.txt",
     "collect_project.ps1"
 )
 
-$ExcludedExtensions = @(
-    ".pyc",
-    ".pyo",
-    ".exe",
-    ".dll",
-    ".so",
-    ".bin",
-    ".db",
-    ".sqlite",
-    ".sqlite3",
-    ".pdf",
-    ".png",
-    ".jpg",
-    ".jpeg",
-    ".gif",
-    ".webp",
-    ".zip",
-    ".7z",
-    ".rar",
-    ".mp4",
-    ".mp3",
-    ".lock"
+$Extensions = @(
+    ".py", ".dart", ".sql", ".yaml", ".yml",
+    ".json", ".toml", ".md", ".txt",
+    ".env.example", ".ps1", ".xml",
+    ".gradle", ".properties"
 )
 
-# ملفات نصية إضافية نريد استثناءها إذا احتوت أسرار
-$SensitivePatterns = @(
-    "*.pem",
-    "*.key",
-    "*.p12",
-    "*.pfx",
-    "*secret*",
-    "*credentials*"
-)
+"PROJECT ROOT: $Root" | Set-Content $Output -Encoding UTF8
 
-$Files = Get-ChildItem -Path $ProjectRoot -Recurse -File |
-    Where-Object {
-        $RelativePath = $_.FullName.Substring($ProjectRoot.Path.Length).TrimStart('\')
+$Files = Get-ChildItem $Root -Recurse -File | Where-Object {
+    $file = $_
+    $relative = $file.FullName.Substring($Root.Path.Length)
 
-        $Parts = $RelativePath -split '[\\/]'
-
-        $HasExcludedDir = @($Parts | Where-Object {
-            $ExcludedDirs -contains $_
-        }).Count -gt 0
-
-        $ExcludedFiles -notcontains $_.Name -and
-        $ExcludedExtensions -notcontains $_.Extension.ToLower() -and
-        -not $HasExcludedDir -and
-        -not ($SensitivePatterns | Where-Object {
-            $_ -like $_.Name
-        })
-    }
-
-$Writer = [System.IO.StreamWriter]::new(
-    $OutputFile,
-    $false,
-    [System.Text.UTF8Encoding]::new($true)
-)
-
-try {
-    foreach ($File in $Files) {
-        $RelativePath = $File.FullName.Substring(
-            $ProjectRoot.Path.Length
-        ).TrimStart('\')
-
-        $Writer.WriteLine("")
-        $Writer.WriteLine("=" * 100)
-        $Writer.WriteLine("FILE: $RelativePath")
-        $Writer.WriteLine("=" * 100)
-
-        try {
-            $Content = Get-Content -LiteralPath $File.FullName -Raw -ErrorAction Stop
-            $Writer.WriteLine($Content)
-        }
-        catch {
-            $Writer.WriteLine("[Could not read this file]")
+    $excludedDir = $false
+    foreach ($dir in $ExcludeDirs) {
+        if ($relative -match "[\\/]$([regex]::Escape($dir))[\\/]") {
+            $excludedDir = $true
+            break
         }
     }
-}
-finally {
-    $Writer.Close()
+
+    $excludedFile = $false
+    foreach ($pattern in $ExcludeFiles) {
+        if ($file.Name -like $pattern) {
+            $excludedFile = $true
+            break
+        }
+    }
+
+    -not $excludedDir -and
+    -not $excludedFile -and
+    ($Extensions -contains $file.Extension -or $file.Name -eq ".env.example")
 }
 
-Write-Host "Project bundle created successfully!"
-Write-Host "Output: $OutputFile"
-Write-Host "Files included: $($Files.Count)"
-Write-Host "Size: $([math]::Round((Get-Item $OutputFile).Length / 1MB, 2)) MB"
+foreach ($file in $Files) {
+    Add-Content $Output "`n`n===== FILE: $($file.FullName) =====" -Encoding UTF8
+
+    try {
+        Get-Content $file.FullName -Raw -ErrorAction Stop |
+            Add-Content $Output -Encoding UTF8
+    }
+    catch {
+        Add-Content $Output "[READ ERROR: $($_.Exception.Message)]"
+    }
+}
+
+Write-Host "Done: $Output"
+Write-Host "Files collected: $($Files.Count)"
+Write-Host "Output size: $((Get-Item $Output).Length) bytes"
+
  # .\collect_project.ps1 (how it works)
