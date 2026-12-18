@@ -1,0 +1,5 @@
+{
+  "SUPABASE_URL": "https://PROJECT_REF.supabase.co",
+  "SUPABASE_ANON_KEY": "PUBLIC_ANON_OR_PUBLISHABLE_KEY",
+  "API_BASE_URL": "https://api.your-domain.com/api/v1"
+}
