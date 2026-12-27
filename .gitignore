@@ -1,3 +1,8 @@
 .env
 .env.*
 !.env.example
+/fronted/config/dev.json
+/fronted/config/dev_desktop.json
+# Python generated files
+__pycache__/
+*.py[cod]

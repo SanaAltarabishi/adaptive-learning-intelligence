@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import '../../../core/constants/app_strings.dart';
 import '../../../core/constants/pipeline_strings.dart';
 import '../../../core/errors/api_exception.dart';
@@ -12,11 +11,6 @@ import '../../learning/domain/models.dart';
 import '../application/courses_controller.dart';
 import '../domain/course_status_info.dart';
 
-/// Bottom sheet to manage ONE course.
-///
-/// The layout never changes size while files upload or the server works: the sheet has a fixed
-/// height, every section keeps a fixed height (lists scroll inside their own box), and the
-/// message line reserves its space. So the scroll bar stays where it is and nothing jumps.
 class CourseManageSheet extends ConsumerStatefulWidget {
   const CourseManageSheet({super.key, required this.course});
 
@@ -57,7 +51,8 @@ class _CourseManageSheetState extends ConsumerState<CourseManageSheet> {
                     course.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                    style: const TextStyle(
+                        fontSize: 19, fontWeight: FontWeight.w800),
                   ),
                 ),
                 IconButton(
@@ -99,7 +94,8 @@ class _CourseManageSheetState extends ConsumerState<CourseManageSheet> {
                   _FixedBox(
                     child: AsyncValueView<List<CourseDocument>>(
                       value: documents,
-                      onRetry: () => ref.invalidate(courseDocumentsProvider(course.id)),
+                      onRetry: () =>
+                          ref.invalidate(courseDocumentsProvider(course.id)),
                       data: (items) => items.isEmpty
                           ? const _EmptyHint(text: AppStrings.noFiles)
                           : ListView(
@@ -108,21 +104,30 @@ class _CourseManageSheetState extends ConsumerState<CourseManageSheet> {
                                   ListTile(
                                     dense: true,
                                     contentPadding: EdgeInsets.zero,
-                                    leading: const Icon(Icons.description_outlined, size: 20),
+                                    leading: const Icon(
+                                        Icons.description_outlined,
+                                        size: 20),
                                     title: Text(doc.label,
-                                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis),
                                     trailing: IconButton(
                                       tooltip: AppStrings.deleteFile,
-                                      onPressed: state.busy
+                                      onPressed: (state.busy ||
+                                              documents.valueOrNull?.isEmpty ==
+                                                  true)
                                           ? null
                                           : () => _confirm(
                                                 context,
-                                                title: AppStrings.deleteFileTitle,
+                                                title:
+                                                    AppStrings.deleteFileTitle,
                                                 body: AppStrings.deleteFileBody,
-                                                onYes: () => controller.deleteDocument(
-                                                    course.id, doc.id),
+                                                onYes: () =>
+                                                    controller.deleteDocument(
+                                                        course.id, doc.id),
                                               ),
-                                      icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                                      icon: const Icon(
+                                          Icons.delete_outline_rounded,
+                                          size: 20),
                                     ),
                                   ),
                               ],
@@ -151,7 +156,8 @@ class _CourseManageSheetState extends ConsumerState<CourseManageSheet> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 FilledButton.icon(
-                  onPressed: () => controller.uploadMaterial(course.id), // queues; never blocks
+                  onPressed: () => controller
+                      .uploadMaterial(course.id), // queues; never blocks
                   icon: const Icon(Icons.upload_file_rounded),
                   label: const Text(AppStrings.uploadMaterial),
                 ),
@@ -160,7 +166,8 @@ class _CourseManageSheetState extends ConsumerState<CourseManageSheet> {
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+                        style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(44)),
                         onPressed: state.busy
                             ? null
                             : () => _confirm(
@@ -186,7 +193,8 @@ class _CourseManageSheetState extends ConsumerState<CourseManageSheet> {
                           title: AppStrings.deleteCourseTitle,
                           body: AppStrings.deleteCourseBody,
                           onYes: () async {
-                            if (context.mounted) Navigator.of(context).maybePop();
+                            if (context.mounted)
+                              Navigator.of(context).maybePop();
                             await controller.deleteCourse(course.id);
                           },
                         ),
@@ -231,8 +239,8 @@ Future<void> _confirm(
   );
   if (confirmed == true) await onYes();
 }
-
-/// Always occupies the same space, with or without a message.
+//_________________________________________________
+// Always occupies the same space, with or without a message.
 class _MessageSlot extends StatelessWidget {
   const _MessageSlot({required this.message, required this.isError});
 
@@ -250,7 +258,9 @@ class _MessageSlot extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(
                       horizontal: AppSpacing.md, vertical: AppSpacing.sm),
                   decoration: BoxDecoration(
-                    color: isError ? const Color(0xFFFEF3F2) : const Color(0xFFECFDF3),
+                    color: isError
+                        ? const Color(0xFFFEF3F2)
+                        : const Color(0xFFECFDF3),
                     borderRadius: BorderRadius.circular(AppRadius.sm),
                   ),
                   child: Text(
@@ -267,8 +277,8 @@ class _MessageSlot extends StatelessWidget {
         ),
       );
 }
-
-/// A box of constant height: long lists scroll inside it instead of growing the sheet.
+//_________________________________________________
+// A box of constant height: long lists scroll inside it instead of growing the sheet.
 class _FixedBox extends StatelessWidget {
   const _FixedBox({required this.child});
 
@@ -343,7 +353,8 @@ class _Stats extends StatelessWidget {
         ),
         const SizedBox(height: AppSpacing.sm),
         if (errorText != null)
-          Text(errorText!, style: const TextStyle(fontSize: 12, color: AppColors.danger))
+          Text(errorText!,
+              style: const TextStyle(fontSize: 12, color: AppColors.danger))
         else
           Text(
             '${AppStrings.lastJob}: '
@@ -370,7 +381,7 @@ class _Stats extends StatelessWidget {
     );
   }
 }
-
+//_________________________________________________
 class _Stat extends StatelessWidget {
   const _Stat({required this.label, required this.value, this.loading = false});
 
@@ -380,7 +391,8 @@ class _Stat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SurfaceCard(
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+        padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md, vertical: AppSpacing.sm),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -389,17 +401,14 @@ class _Stat extends StatelessWidget {
               style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 2),
-            Text(label, style: const TextStyle(fontSize: 11, color: AppColors.inkSoft)),
+            Text(label,
+                style: const TextStyle(fontSize: 11, color: AppColors.inkSoft)),
           ],
         ),
       );
 }
-
-
-
-
-/// Server-driven stepper. Always four rows and one explanation line of fixed height, so the
-/// sheet keeps its size from "nothing uploaded" to "ready".
+//_________________________________________________
+// Server-driven stepper. Always four rows and one explanation line of fixed height, so the sheet keeps its size from "nothing uploaded" to "ready".
 class PipelineStepper extends StatelessWidget {
   const PipelineStepper({super.key, required this.info});
 
@@ -415,20 +424,26 @@ class PipelineStepper extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final i = info;
-    final byKey = {for (final s in i?.steps ?? const <PipelineStep>[]) s.key: s};
+    final byKey = {
+      for (final s in i?.steps ?? const <PipelineStep>[]) s.key: s
+    };
     final phase = i?.phase ?? 'unknown';
     return SurfaceCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            phase == 'ready' ? PipelineStrings.allReady : PipelineStrings.pipelineTitle,
+            phase == 'ready'
+                ? PipelineStrings.allReady
+                : PipelineStrings.pipelineTitle,
             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: AppSpacing.sm),
           for (final key in _keys)
             _StepRow(
-              step: byKey[key] ?? PipelineStep(key: key, state: phase == 'ready' ? 'done' : 'pending'),
+              step: byKey[key] ??
+                  PipelineStep(
+                      key: key, state: phase == 'ready' ? 'done' : 'pending'),
               info: i,
             ),
           const SizedBox(height: AppSpacing.xs),
@@ -450,6 +465,7 @@ class PipelineStepper extends StatelessWidget {
   }
 }
 
+//_________________________________________________
 class _StepRow extends StatelessWidget {
   const _StepRow({required this.step, required this.info});
 
@@ -460,9 +476,14 @@ class _StepRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final active = step.state == 'active';
     final done = step.state == 'done';
-    final color = done ? AppColors.success : (active ? AppColors.primary : AppColors.inkFaint);
+    final color = done
+        ? AppColors.success
+        : (active ? AppColors.primary : AppColors.inkFaint);
     final i = info;
-    final detail = step.key == 'generating_stages' && i != null && (active || done) && i.stagesTotal > 0
+    final detail = step.key == 'generating_stages' &&
+            i != null &&
+            (active || done) &&
+            i.stagesTotal > 0
         ? ' · ${PipelineStrings.stagesProgress(i.stagesReady, i.stagesTotal)}'
         : '';
     return Padding(
@@ -473,8 +494,10 @@ class _StepRow extends StatelessWidget {
             dimension: 18,
             child: active
                 ? const CircularProgressIndicator(strokeWidth: 2)
-                : Icon(done ? Icons.check_circle_rounded : Icons.circle_outlined,
-                    size: 18, color: color),
+                : Icon(
+                    done ? Icons.check_circle_rounded : Icons.circle_outlined,
+                    size: 18,
+                    color: color),
           ),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
@@ -494,8 +517,8 @@ class _StepRow extends StatelessWidget {
     );
   }
 }
-
-/// Uploads of this course in a box of constant height; the list scrolls inside it.
+//_________________________________________________
+// Uploads of this course in a box of constant height; the list scrolls inside it.
 class _UploadList extends StatelessWidget {
   const _UploadList({required this.items, required this.onRetry});
 
@@ -536,20 +559,28 @@ class _UploadList extends StatelessWidget {
                           UploadStatus.uploading => const SizedBox.square(
                               dimension: 18,
                               child: CircularProgressIndicator(strokeWidth: 2)),
-                          UploadStatus.done => const Icon(Icons.check_circle_rounded,
-                              size: 20, color: AppColors.success),
-                          UploadStatus.failed => const Icon(Icons.error_outline_rounded,
-                              size: 20, color: AppColors.danger),
-                          UploadStatus.queued => const Icon(Icons.schedule_rounded,
-                              size: 20, color: AppColors.inkFaint),
+                          UploadStatus.done => const Icon(
+                              Icons.check_circle_rounded,
+                              size: 20,
+                              color: AppColors.success),
+                          UploadStatus.failed => const Icon(
+                              Icons.error_outline_rounded,
+                              size: 20,
+                              color: AppColors.danger),
+                          UploadStatus.queued => const Icon(
+                              Icons.schedule_rounded,
+                              size: 20,
+                              color: AppColors.inkFaint),
                         },
-                        title: Text(u.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        title: Text(u.name,
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
                         subtitle: Text(
                           switch (u.status) {
                             UploadStatus.queued => PipelineStrings.queued,
                             UploadStatus.uploading => PipelineStrings.uploading,
                             UploadStatus.done => PipelineStrings.uploaded,
-                            UploadStatus.failed => u.error ?? PipelineStrings.failed,
+                            UploadStatus.failed =>
+                              u.error ?? PipelineStrings.failed,
                           },
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,

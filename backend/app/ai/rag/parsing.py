@@ -1,5 +1,4 @@
 """parsing (merged module).
-
 """
 import logging
 import re
@@ -15,13 +14,11 @@ from typing import (Any, Protocol)
 class DocumentParser(Protocol):
     def supports(self, path: Path) -> bool: ...
     def parse(self, path: Path) -> list[Element]: ...
-
-
-# ==================== normalizer ====================
+# normalizer:(Global Variables):
 _WS = re.compile(r"[ \t]+")
 _BLANKS = re.compile(r"\n{3,}")
 
-
+# Standalone Functions:
 def normalize_text(text: str) -> str:
     """Unicode NFC, strip control chars, collapse whitespace. Keeps newlines and code indentation
     untouched when used via normalize_code."""
@@ -30,16 +27,12 @@ def normalize_text(text: str) -> str:
     text = _WS.sub(" ", text)
     return _BLANKS.sub("\n\n", text).strip()
 
-
 def normalize_code(text: str) -> str:
     text = unicodedata.normalize("NFC", text).replace("\r\n", "\n")
     return text.strip("\n")
-
-
 # ==================== plain_parser ====================
 _FENCE = re.compile(r"^```(\w*)\s*$")
 _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
-
 
 class PlainTextParser:
     """TXT and Markdown without heavy dependencies; understands headings and fenced code."""
@@ -49,8 +42,7 @@ class PlainTextParser:
 
     def parse(self, path: Path) -> list[Element]:
         return parse_markdown(path.read_text(encoding="utf-8", errors="replace"))
-
-
+# ========================================
 def parse_markdown(text: str) -> list[Element]:
     text = text.removeprefix("\ufeff")
 
@@ -94,9 +86,6 @@ def parse_markdown(text: str) -> list[Element]:
             para.append(line)
     flush()
     return elements
-# what we are doing here ?
-
-
 # ==================== html_parser ====================
 _BLOCK_TAGS = {
     "address",

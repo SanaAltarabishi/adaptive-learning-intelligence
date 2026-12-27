@@ -1,8 +1,6 @@
 import 'dart:async';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import '../../../core/constants/app_strings.dart';
 import '../../../core/errors/api_exception.dart';
 import '../../../core/logging/app_logger.dart';
@@ -16,14 +14,16 @@ import '../domain/course_status_info.dart';
 final courseStatusProvider =
     FutureProvider.autoDispose.family<CourseStatusInfo, String>(
   (ref, courseId) async {
-    final info = await ref.watch(coursesRepositoryProvider).courseStatus(courseId);
-    final activeJob =
-        info.job != null && (info.job!.status == 'queued' || info.job!.status == 'running');
+    final info =
+        await ref.watch(coursesRepositoryProvider).courseStatus(courseId);
+    final activeJob = info.job != null &&
+        (info.job!.status == 'queued' || info.job!.status == 'running');
     // Stage generation continues after the "process course" job is done, so the numbers keep
     // moving: refresh fast while something runs, slowly otherwise (only while a sheet watches).
     final busyNow = info.status == 'processing' || activeJob || info.working;
     // 8 s while the server works (it is busy embedding and generating: do not add load), 20 s once ready.
-    final timer = Timer(Duration(seconds: busyNow ? 8 : 20), ref.invalidateSelf);
+    final timer =
+        Timer(Duration(seconds: busyNow ? 8 : 20), ref.invalidateSelf);
     ref.onDispose(timer.cancel);
     return info;
   },
@@ -59,7 +59,8 @@ class UploadItem {
   final UploadStatus status;
   final String? error;
 
-  UploadItem copyWith({UploadStatus? status, String? error, bool clearError = false}) =>
+  UploadItem copyWith(
+          {UploadStatus? status, String? error, bool clearError = false}) =>
       UploadItem(
         id: id,
         name: name,
@@ -91,8 +92,8 @@ class CoursesState {
 
   List<UploadItem> uploadsFor(String courseId) => uploads[courseId] ?? const [];
 
-  bool isUploading(String courseId) => uploadsFor(courseId)
-      .any((u) => u.status == UploadStatus.queued || u.status == UploadStatus.uploading);
+  bool isUploading(String courseId) => uploadsFor(courseId).any((u) =>
+      u.status == UploadStatus.queued || u.status == UploadStatus.uploading);
 
   CoursesState copyWith({
     bool? busy,
@@ -166,9 +167,12 @@ class CoursesController extends Notifier<CoursesState> {
     }
   }
 
-  /// Picks files and queues them. Returns at once; the queue drains in the background,
-  /// one file at a time, and a failed file never stops the others. Processing starts once,
-  /// after the last file.
+//___________________________________________
+  /* Picks files and queues them.
+  Returns at once; the queue drains in the background,
+  one file at a time, and a failed file never stops the others.
+  Processing starts once, after the last file.
+  */
   Future<void> uploadMaterial(String courseId) async {
     final documents = await ref.read(documentPickerProvider).pickMany();
     if (documents.isEmpty) return;
@@ -181,11 +185,13 @@ class CoursesController extends Notifier<CoursesState> {
     unawaited(_drain(courseId));
   }
 
+//___________________________________________
   Future<void> retryUpload(String courseId, int uploadId) async {
-    _updateItem(courseId, uploadId, (u) => u.copyWith(status: UploadStatus.queued, clearError: true));
+    _updateItem(courseId, uploadId,
+        (u) => u.copyWith(status: UploadStatus.queued, clearError: true));
     unawaited(_drain(courseId));
   }
-
+//___________________________________________
   Future<void> _drain(String courseId) async {
     if (!_draining.add(courseId)) return; // already draining this course
     final repository = ref.read(coursesRepositoryProvider);
@@ -197,7 +203,8 @@ class CoursesController extends Notifier<CoursesState> {
             .where((u) => u.status == UploadStatus.queued)
             .firstOrNull;
         if (next == null) break;
-        _updateItem(courseId, next.id, (u) => u.copyWith(status: UploadStatus.uploading));
+        _updateItem(courseId, next.id,
+            (u) => u.copyWith(status: UploadStatus.uploading));
         try {
           await repository.uploadDocument(
             courseId,
@@ -205,16 +212,24 @@ class CoursesController extends Notifier<CoursesState> {
             bytes: next.bytes,
             process: false,
           );
-          _updateItem(courseId, next.id, (u) => u.copyWith(status: UploadStatus.done));
+          _updateItem(
+              courseId, next.id, (u) => u.copyWith(status: UploadStatus.done));
           uploadedAny = true;
         } on ApiException catch (error) {
           AppLog.w(_tag, 'upload ${next.name} failed', error: error.message);
-          _updateItem(courseId, next.id,
-              (u) => u.copyWith(status: UploadStatus.failed, error: error.message));
+          _updateItem(
+              courseId,
+              next.id,
+              (u) => u.copyWith(
+                  status: UploadStatus.failed, error: error.message));
         } on Object catch (error, stackTrace) {
-          AppLog.e(_tag, 'upload ${next.name} crashed', error: error, stackTrace: stackTrace);
-          _updateItem(courseId, next.id,
-              (u) => u.copyWith(status: UploadStatus.failed, error: AppStrings.errUnknown));
+          AppLog.e(_tag, 'upload ${next.name} crashed',
+              error: error, stackTrace: stackTrace);
+          _updateItem(
+              courseId,
+              next.id,
+              (u) => u.copyWith(
+                  status: UploadStatus.failed, error: AppStrings.errUnknown));
         }
         ref.invalidate(courseDocumentsProvider(courseId));
       }
@@ -231,18 +246,24 @@ class CoursesController extends Notifier<CoursesState> {
       _draining.remove(courseId);
       // files added while the last one was finishing
       if (!_deleting.contains(courseId) &&
-          state.uploadsFor(courseId).any((u) => u.status == UploadStatus.queued)) {
+          state
+              .uploadsFor(courseId)
+              .any((u) => u.status == UploadStatus.queued)) {
         unawaited(_drain(courseId));
       }
     }
   }
-
-  int _doneCount(String courseId) =>
-      state.uploadsFor(courseId).where((u) => u.status == UploadStatus.done).length;
+//___________________________________________
+  int _doneCount(String courseId) => state
+      .uploadsFor(courseId)
+      .where((u) => u.status == UploadStatus.done)
+      .length;
 
   Future<void> deleteDocument(String courseId, String documentId) =>
       _run('delete file', () async {
-        await ref.read(coursesRepositoryProvider).deleteDocument(courseId, documentId);
+        await ref
+            .read(coursesRepositoryProvider)
+            .deleteDocument(courseId, documentId);
         _refresh(courseId);
         return AppStrings.fileDeleted;
       });
@@ -269,14 +290,16 @@ class CoursesController extends Notifier<CoursesState> {
     state = state.copyWith(uploads: next);
   }
 
-  void _updateItem(String courseId, int id, UploadItem Function(UploadItem) change) {
+  void _updateItem(
+      String courseId, int id, UploadItem Function(UploadItem) change) {
     final items = state.uploadsFor(courseId);
     if (items.isEmpty) return;
     _setUploads(courseId, [for (final u in items) u.id == id ? change(u) : u]);
   }
 
   void _say(String message, {bool isError = false}) {
-    state = state.copyWith(message: message, isError: isError, nonce: state.nonce + 1);
+    state = state.copyWith(
+        message: message, isError: isError, nonce: state.nonce + 1);
   }
 
   Future<void> _run(String name, Future<String?> Function() action) async {
@@ -284,14 +307,26 @@ class CoursesController extends Notifier<CoursesState> {
     state = state.copyWith(busy: true);
     try {
       final message = await action();
-      state = state.copyWith(busy: false, message: message, clearMessage: message == null,
-          isError: false, nonce: state.nonce + (message == null ? 0 : 1));
+      state = state.copyWith(
+          busy: false,
+          message: message,
+          clearMessage: message == null,
+          isError: false,
+          nonce: state.nonce + (message == null ? 0 : 1));
     } on ApiException catch (error) {
       AppLog.w(_tag, '$name failed', error: error.message);
-      state = state.copyWith(busy: false, message: error.message, isError: true, nonce: state.nonce + 1);
+      state = state.copyWith(
+          busy: false,
+          message: error.message,
+          isError: true,
+          nonce: state.nonce + 1);
     } on Object catch (error, stackTrace) {
       AppLog.e(_tag, '$name failed', error: error, stackTrace: stackTrace);
-      state = state.copyWith(busy: false, message: AppStrings.errUnknown, isError: true, nonce: state.nonce + 1);
+      state = state.copyWith(
+          busy: false,
+          message: AppStrings.errUnknown,
+          isError: true,
+          nonce: state.nonce + 1);
     }
   }
 }
