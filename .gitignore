@@ -6,3 +6,8 @@
 # Python generated files
 __pycache__/
 *.py[cod]
+# Flutter generated files
+/fronted/.dart_tool/
+/fronted/build/
+/fronted/ios/Flutter/ephemeral/
+/fronted/macos/Flutter/ephemeral/
