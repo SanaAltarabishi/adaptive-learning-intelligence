@@ -18,7 +18,11 @@ class StopWorker(Exception):
 @pytest.mark.parametrize(
     ("failing_poll_method", "error", "logged_type"),
     [
-        ("requeue_stale", OperationalError("database unavailable"), "psycopg.OperationalError"),
+        (
+            "requeue_stale",
+            OperationalError("database unavailable"),
+            "psycopg.OperationalError",
+        ),
         ("claim_next", PoolTimeout(1.0), "psycopg_pool.PoolTimeout"),
     ],
 )
@@ -121,7 +125,12 @@ def test_question_pipeline_calls_progress_after_each_attempt():
             "concept",
             "Concept",
             "Description",
-            [ChunkText("chunk", "Source text")],
+            [
+                ChunkText(
+                    "chunk",
+                    "The source contains enough meaningful words for question generation.",
+                )
+            ],
             target=1,
             max_attempts=3,
             on_progress=on_progress,
@@ -165,20 +174,20 @@ class _FakePool:
 def test_enqueue_unique_returns_existing_queued_job_id():
     pool = _FakePool({"id": "existing-job"})
 
-    result = JobsRepo(pool).enqueue_unique(
-        "process_course", {"course_id": "course-1"}
-    )
+    result = JobsRepo(pool).enqueue_unique("process_course", {"course_id": "course-1"})
 
     assert result == "existing-job"
-    assert not any(query.startswith("insert into jobs") for query, _ in pool.connection_obj.queries)
+    assert not any(
+        query.startswith("insert into jobs") for query, _ in pool.connection_obj.queries
+    )
 
 
 def test_enqueue_unique_inserts_when_no_queued_or_running_job_exists():
     pool = _FakePool()
 
-    result = JobsRepo(pool).enqueue_unique(
-        "process_course", {"course_id": "course-1"}
-    )
+    result = JobsRepo(pool).enqueue_unique("process_course", {"course_id": "course-1"})
 
     assert result == "new-job"
-    assert any(query.startswith("insert into jobs") for query, _ in pool.connection_obj.queries)
+    assert any(
+        query.startswith("insert into jobs") for query, _ in pool.connection_obj.queries
+    )

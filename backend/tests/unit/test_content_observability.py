@@ -50,7 +50,11 @@ def test_evaluate_candidate_reports_maximum_similarity_scores():
     }
     assert verdict.reasons == []
     assert verdict.scores == pytest.approx(
-        {"max_duplicate_similarity": 0.8, "max_option_similarity": 0.8}
+        {
+            "max_duplicate_similarity": 0.8,
+            "max_option_similarity": 0.8,
+            "max_lexical_similarity": 0.0,
+        }
     )
 
 
@@ -70,6 +74,7 @@ def test_empty_similarity_comparisons_report_zero():
     assert verdict.scores == {
         "max_duplicate_similarity": 0.0,
         "max_option_similarity": 0.0,
+        "max_lexical_similarity": 0.0,
     }
 
 
@@ -107,7 +112,9 @@ def test_llm_stats_are_logged_and_aggregated(caplog):
     }
 
     response = asyncio.run(
-        metrics.call_llm("generation", 1, lambda: _async_result("answer"), lambda: stats)
+        metrics.call_llm(
+            "generation", 1, lambda: _async_result("answer"), lambda: stats
+        )
     )
     metrics.finish("success")
 
@@ -221,12 +228,12 @@ def test_question_pipeline_persists_and_logs_verdict_scores(caplog):
     assert set(sink.saved["scores"]) == {
         "max_duplicate_similarity",
         "max_option_similarity",
+        "max_lexical_similarity",
     }
     assert _logged_events(caplog, "candidate_accepted") or _logged_events(
         caplog, "candidate_rejected"
     )
-    candidate_events = (
-        _logged_events(caplog, "candidate_accepted")
-        + _logged_events(caplog, "candidate_rejected")
+    candidate_events = _logged_events(caplog, "candidate_accepted") + _logged_events(
+        caplog, "candidate_rejected"
     )
     assert set(candidate_events[0]["scores"]) == set(sink.saved["scores"])

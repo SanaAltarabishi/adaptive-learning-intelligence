@@ -12,7 +12,12 @@ from app.ai.content.checks import evaluate_candidate
 
 _DRAFT = {
     "stem": "Which value is correct?",
-    "options": ["Red", "Blue", "Green", "Yellow"],
+    "options": [
+        "The first option describes the initial possible explanation.",
+        "The second option describes a different possible explanation.",
+        "The third option describes another distinct possible explanation.",
+        "The fourth option describes a final alternative explanation.",
+    ],
     "correct_index": 0,
     "difficulty": 0.5,
     "evidence_quote": "The source sentence supports this answer.",
@@ -241,7 +246,14 @@ class _FairPipeline:
         self.accepted = Counter()
 
     async def generate_for_concept(
-        self, concept_id, name, description, chunks, target, max_attempts, metrics,
+        self,
+        concept_id,
+        name,
+        description,
+        chunks,
+        target,
+        max_attempts,
+        metrics,
         on_progress=None,
     ):
         self.calls.append(name)
